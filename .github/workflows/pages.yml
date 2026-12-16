@@ -1,0 +1,51 @@
+name: Publish the app and fresh data
+# Every 10 minutes: copy the FAA restriction list and the Aviation Weather airport reports (web pages are
+# not allowed to read those sites), then publish the app with the copies on GitHub Pages.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Copy the airport list, airport reports and TFR list
+        # If any copy fails nothing is published, so the last good copies stay up and the app shows their age.
+        run: |
+          mkdir -p data
+          node relay/stations-relay.js data/stations.json
+          node relay/metars-relay.js data/metars.json data/stations.json
+          node relay/tfr-relay.js data/tfr.json relay/airspace.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Keep the schedule switched on
+        # GitHub pauses schedules in repositories with no new commits for 60 days; this switches it back on.
+        if: github.event_name == 'schedule'
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/pages.yml/enable" || true
+        env:
+          GH_TOKEN: ${{ github.token }}

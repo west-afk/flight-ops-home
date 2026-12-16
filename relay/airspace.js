@@ -525,8 +525,13 @@ function parseTfr(xml) {
       } else if (pts.length >= 3) areas.push({ kind: 'poly', pts, sub: false });
     });
   }
-  const lows = all(xml, 'valDistVerLower').map(Number).filter((n) => isFinite(n));
-  const highs = all(xml, 'valDistVerUpper').map(Number).filter((n) => isFinite(n));
+  // Heights come in feet or as a flight level (FL180 is 18,000 ft); the unit sits next to each value.
+  const feet = (vals, uoms) => all(xml, vals).map((v, i) => {
+    const n = Number(v), u = String(all(xml, uoms)[i] || 'FT').trim().toUpperCase();
+    return !isFinite(n) ? NaN : u === 'FL' ? n * 100 : u === 'M' ? Math.round(n * 3.28084) : n;
+  }).filter((n) => isFinite(n));
+  const lows = feet('valDistVerLower', 'uomDistVerLower');
+  const highs = feet('valDistVerUpper', 'uomDistVerUpper');
   const text = first(xml, 'txtDescrUSNS');
   const sched = /\b(?:DLY|DAILY)\s+\d{4}-\d{4}\b/i.exec(text);
   return {

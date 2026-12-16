@@ -41,6 +41,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+      - name: Give GitHub a moment to register the upload
+        run: sleep 15
       - id: deploy
         uses: actions/deploy-pages@v4
       - name: Keep the schedule switched on

@@ -2664,7 +2664,7 @@ function renderMods(){
 var WXN=(window.native&&window.native.wxSearch)?window.native:null;
 var wx={loc:null,cands:null,conds:null,air:null,cLoad:false,aLoad:false,cErr:'',aErr:'',stamp:0,sel:0,when:'now',searching:false,msg:'',token:0,sTok:0};
 var WX_LOC='foh-wx-loc',WX_REC='foh-wx-recent',WX_H0=7,WX_H1=19;
-var WX_L={metar:'https://aviationweather.gov/',tfr:'https://tfr.faa.gov/',notam:'https://notams.aim.faa.gov/notamSearch/',brief:'https://www.1800wxbrief.com/',app:'https://github.com/west-afk/wargaming-app-releases'};
+var WX_L={metar:'https://aviationweather.gov/',tfr:'https://tfr.faa.gov/',notam:'https://notams.aim.faa.gov/notamSearch/',brief:'https://www.1800wxbrief.com/',app:'https://github.com/west-afk/Askari-Flight-Test-Apps'};
 
 function wxErrText(e){var m=String((e&&e.message)||e||'');var r=/(?:^|Error: )([a-z_]+)\|([\s\S]*)$/.exec(m);return r?r[2]:'Something went wrong. Try again.';}
 function wxTime(t){try{return new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}catch(e){return '';}}

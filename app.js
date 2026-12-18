@@ -6,7 +6,8 @@ var MISSION_PARENT='Validation/Mission Notes';
 var THEME_KEY='fo-weekly-theme';
 var DAY=86400000;
 var NS='http://www.w3.org/2000/svg';
-var DEF={workdays:5,val:1,dev:2,objPoints:3,extraPoints:5,project:'Flight test van outfitting',autoSync:true,wxWind:20,wxStop:30,wxVis:3,wxCeil:1000};
+var DEF={workdays:5,val:1,dev:2,objPoints:3,extraPoints:5,project:'Flight test van outfitting',autoSync:true,wxWind:20,wxStop:30,wxVis:3,wxCeil:1000,
+  checklist:['Airspace authorization confirmed (LAANC, waiver or COA)','NOTAMs and TFRs checked for the flight window','Weather go/no-go reviewed','Remote pilot certificate and currency checked','Aircraft inspected per the Pre-flight SOP','Batteries charged and checked','Equipment packed against the packing list','Crew briefed: roles, objectives, lost link and emergency plan','Launch, landing and emergency landing areas set','Site permission confirmed']};
 var W={val:40,dev:35,proj:25};
 var DOC_ID='809b0d91-3799-4325-9dda-80c2d155d673';
 var TEAM='Askari Defense',PROJECT='Flight Ops Progress Tracker',LABEL='Completed To-Date';
@@ -98,7 +99,7 @@ var mcpNs=null;
 async function load(){
   try{
     if(!mcpNs)mcpNs=await claude.use('mcp');
-    if(!mcpNs){showMsg('Linear is not available in this view, so mission counts start at zero. Everything you type still works.');data.loaded=true;return;}
+    if(!mcpNs){if(isViewer())showViewerMsg();else showMsg('Linear is not available in this view, so mission counts start at zero. Everything you type still works.');data.loaded=true;return;}
     var res=await Promise.all([
       pageAll(mcpNs,'list_documents',{initiativeId:'I-9',fields:['title','url','parentDocument'],limit:100},'documents'),
       pageAll(mcpNs,'list_issues',{project:'Flight Ops Progress Tracker',limit:100},'issues')
@@ -112,6 +113,7 @@ async function load(){
     showMsg(null);
     autoSyncAll();
     loadEquipment(eq.state==='ready');
+    homeSync();
   }catch(e){
     data.loaded=true;showError(e);
   }finally{renderAll();}
@@ -119,6 +121,14 @@ async function load(){
 function showMsg(text,bad){
   var box=$('msg');box.textContent='';
   if(text)box.appendChild(h('div',{class:'notice'+(bad?' bad':''),role:'status',text:text}));
+}
+function isViewer(){return !!(window.appBridge&&window.appBridge.viewer);}
+/* someone who chose "I'm not an editor" in the app: say what works and how to connect */
+function showViewerMsg(){
+  var box=$('msg');box.textContent='';
+  var b=h('button',{type:'button',class:'linkbtn',style:'font-weight:600;margin-left:6px',text:'Connect to Linear'});
+  b.addEventListener('click',function(){window.appBridge.connect();});
+  box.appendChild(h('div',{class:'notice',role:'status'},h('span',{text:'Viewing without Linear. Weather & Airspace works fully. The log, Mission Notes and reports are kept in Linear, so they show nothing until you connect.'}),b));
 }
 function showError(e){
   var c=e&&e.code,t;
@@ -143,7 +153,7 @@ function getWeek(k){var w=weeks[k]||{};return {val:w.val,dev:w.dev,proj:w.proj,n
   sync:Array.isArray(w.sync)?w.sync.filter(function(e){return e&&typeof e.t==='string'}).slice():[]};}
 function clean(w){var o={objectives:w.objectives};['val','dev','proj'].forEach(function(f){if(typeof w[f]==='number')o[f]=w[f];});if(w.notes)o.notes=w.notes.slice(0,2000);
   if(w.sync&&w.sync.length)o.sync=w.sync.slice(-200).map(function(e){var r={t:String(e.t).slice(0,200)};if(e.id)r.id=String(e.id).slice(0,20);if(e.u)r.u=String(e.u).slice(0,300);return r;});return o;}
-function saveWeek(k,w){weeks[k]=clean(w);persist('weeks/'+k,clean(w));renderAll();}
+function saveWeek(k,w){weeks[k]=clean(w);persist('weeks/'+k,clean(w));renderAll();homeSync();}
 var cfgTimer=null;
 function saveCfg(){clearTimeout(cfgTimer);cfgTimer=setTimeout(function(){persist('config/main',clone(cfg));},500);}
 function applyCfg(d){
@@ -151,6 +161,7 @@ function applyCfg(d){
   ['workdays','val','dev','objPoints','extraPoints','wxWind','wxStop','wxVis','wxCeil'].forEach(function(k){if(typeof d[k]==='number')cfg[k]=d[k];});
   if(typeof d.project==='string'&&d.project)cfg.project=d.project.slice(0,80);
   if(typeof d.autoSync==='boolean')cfg.autoSync=d.autoSync;
+  if(Array.isArray(d.checklist))cfg.checklist=d.checklist.map(function(x){return String(x==null?'':x).replace(/[<>\r\n]/g,' ').replace(/\s+/g,' ').trim().slice(0,140);}).filter(Boolean).slice(0,30);
 }
 async function initStore(){
   try{
@@ -158,6 +169,7 @@ async function initStore(){
     if(user){var ce=await user.canEdit(),ow=await user.isOwner();permWrite=!!(ce||ow);syncCanWrite();}
     db=await claude.use('db');
   }catch(e){db=null;}
+  if(!db&&isViewer()){permWrite=false;syncCanWrite();showViewerMsg();renderAll();return;}
   if(!db){showMsg('Saving is not available in this view. Changes will not be kept after you close the page.');renderAll();return;}
   var t=setTimeout(function(){if(!$('msg').firstChild)showMsg('Saved numbers are taking a while to load.');},10000);
   db.doc('config/main').onSnapshot(function(s){clearTimeout(t);if(s.exists)applyCfg(s.data());renderAll();},function(){});
@@ -419,7 +431,9 @@ function createEditor(){
     h('div',{class:'msub',style:'grid-column:2'},psub),h('div',{class:'mrange'},prange,pclear),h('div',{class:'pbar'},pfill));
   var odot=h('div',{class:'dot'});odot.style.background='var(--purple)';
   var osub=h('div',{class:'msub'}),oval=h('div',{class:'mval pu'});
-  var om=h('div',{class:'metric'},odot,h('div',{class:'mlabel',text:'Objectives completed'}),h('div',{class:'mright'},oval),h('div',{class:'msub',style:'grid-column:2'},osub));
+  var orp=h('button',{type:'button',class:'rplink',text:'View weekly report'});
+  orp.addEventListener('click',function(e){openReport(ed.key,e.currentTarget);});
+  var om=h('div',{class:'metric hasrp'},odot,h('div',{class:'mlabel',text:'Objectives completed'}),h('div',{class:'mright'},oval),h('div',{class:'msub',style:'grid-column:2'},osub),orp);
   var metrics=h('div',{class:'metrics'},mv.el,md.el,pm,om);
 
   /* objectives */
@@ -747,6 +761,12 @@ function buildSettings(){
     numRow('Wind: not clear to fly above (mph)','wxStop',0,80,'Applies to steady wind and to gusts'),
     numRow('Minimum visibility (statute miles)','wxVis',0,10,'Below this the check says not clear'),
     numRow('Minimum cloud ceiling (feet)','wxCeil',0,5000,'Below this the check says not clear'));
+  var ck=h('textarea',{class:'fta',id:'set-checklist',maxlength:'4000','aria-label':'Preflight checklist, one item per line'});
+  ck.value=cfg.checklist.join('\n');
+  ck.addEventListener('input',function(){if(!canWrite)return;cfg.checklist=listLines(ck.value).map(function(x){return x.slice(0,140);}).slice(0,30);saveCfg();});
+  var gck=h('div',{class:'group','data-opsin':''},
+    h('div',{class:'row'},h('label',{for:'set-checklist',class:'grow'},h('div',{class:'t',text:'Test card preflight checklist'}),h('div',{class:'s',text:'One item per line. Every new test card starts with this list, and the team shares it.'}))),
+    h('div',{class:'frow'},ck));
   var sw=h('input',{type:'checkbox',class:'switch',id:'set-autosync'});
   sw.checked=cfg.autoSync;
   sw.addEventListener('change',function(){if(!canWrite)return;cfg.autoSync=sw.checked;saveCfg();renderAll();if(cfg.autoSync)autoSyncAll();});
@@ -770,7 +790,7 @@ function buildSettings(){
     h('div',null,h('b',{text:'Objectives in Linear. '}),'A new objective is added once. If a Done item with the same title already exists in the Progress Tracker, nothing new is created. Removing an objective here does not delete it from Linear.'),
     h('div',null,h('b',{text:'Missions. '}),'A title with Validation counts as a validation. DEV, regression and tuning count as development. The 11/20/2027 page is read as 2026 because it is the only future date.')));
   var sav=h('div',{class:'s mut',style:'padding:0 16px',text:'Settings are saved for everyone who opens this log.'});
-  box.appendChild(g1);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));box.appendChild(gw);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));box.appendChild(g5);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));box.appendChild(g2);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));
+  box.appendChild(g1);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));box.appendChild(gw);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));box.appendChild(gck);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));box.appendChild(g5);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));box.appendChild(g2);box.appendChild(h('div',{style:'height:14px','data-opsin':''}));
   box.appendChild(g3);box.appendChild(h('div',{style:'height:14px'}));box.appendChild(g4);box.appendChild(h('div',{style:'height:14px'}));box.appendChild(how);
   if(window.appBridge&&window.appBridge.settingsGroup){box.appendChild(h('div',{style:'height:14px'}));box.appendChild(window.appBridge.settingsGroup());}
   box.appendChild(h('div',{style:'height:10px'}));box.appendChild(sav);
@@ -833,7 +853,412 @@ function syncSettings(){
   [['set-workdays',cfg.workdays],['set-val',cfg.val],['set-dev',cfg.dev],['set-objPoints',cfg.objPoints],['set-extraPoints',cfg.extraPoints],['set-wxWind',cfg.wxWind],['set-wxStop',cfg.wxStop],['set-wxVis',cfg.wxVis],['set-wxCeil',cfg.wxCeil],['set-project',cfg.project]].forEach(function(p){
     var el=document.getElementById(p[0]);if(el&&document.activeElement!==el)el.value=String(p[1]);
   });
+  var ckEl=document.getElementById('set-checklist');if(ckEl){if(document.activeElement!==ckEl)ckEl.value=cfg.checklist.join('\n');ckEl.disabled=!canWrite;}
   settingsEl._rfs.textContent=data.at?'Last read at '+data.at.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'Not read yet';
+}
+
+
+
+/* ---------- PDF: a small writer for the weekly report, using the standard PDF fonts (works offline, no libraries) ---------- */
+var PDF_WR=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+var PDF_WB=[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+var PDF_SP={'\u2013':[150,556],'\u2014':[151,1000],'\u2018':[145,222],'\u2019':[146,222],'\u201C':[147,333],'\u201D':[148,333],'\u2026':[133,1000],'\u2022':[149,350],'\u00B7':[183,278],'\u00B0':[176,400],'\u00D7':[215,584],'\u00A0':[32,278]};
+/* text to the PDF's Windows-1252 bytes */
+function pdfEnc(t){
+  t=String(t==null?'':t).replace(/\u2192/g,'->').replace(/\u2265/g,'>=').replace(/\u2264/g,'<=').replace(/[\u2713\u2714]/g,'v').replace(/\u2212/g,'-');
+  var o='';
+  for(var i=0;i<t.length;i++){
+    var ch=t.charAt(i),c=t.charCodeAt(i);
+    if(c>=0xD800&&c<=0xDBFF){i++;continue;}
+    if(c===0xFE0F||c===0x200D)continue;
+    if(c>=32&&c<127)o+=ch;else if(PDF_SP[ch])o+=String.fromCharCode(PDF_SP[ch][0]);else if(c>=161&&c<=255)o+=ch;else if(c<32)o+=' ';else if(c>=0x2600&&c<=0x27BF)continue;else o+='?';
+  }
+  return o;
+}
+var PDF_SPW={};Object.keys(PDF_SP).forEach(function(k){PDF_SPW[PDF_SP[k][0]]=PDF_SP[k][1];});
+function pdfW(b,f,size){
+  var w=0;
+  for(var i=0;i<b.length;i++){var c=b.charCodeAt(i);w+=f==='c'?600:c>=32&&c<127?(f==='b'?PDF_WB:PDF_WR)[c-32]:(PDF_SPW[c]||556);}
+  return w*size/1000;
+}
+function pdfStr(b){var o='(';for(var i=0;i<b.length;i++){var ch=b.charAt(i),c=b.charCodeAt(i);if(ch==='\\'||ch==='('||ch===')')o+='\\'+ch;else if(c>126)o+='\\'+c.toString(8);else o+=ch;}return o+')';}
+function pdfN(n){return (Math.round(n*100)/100).toString();}
+function pdfC(c){return pdfN(c[0])+' '+pdfN(c[1])+' '+pdfN(c[2]);}
+var PDF_F={r:'F1',b:'F2',i:'F3',c:'F4'};
+/* inline Markdown (bold, italic, code, links) to runs of text */
+function pdfRuns(t){
+  var re=/(\*\*([^*]+)\*\*)|(\[([^\]]+)\]\(<?(https?:[^)>\s]+)>?\))|(\*([^*\n]+)\*)|(`([^`]+)`)/g,i=0,m,out=[];
+  t=String(t).replace(/<linear-date date="([^"]+)"\s*\/>/g,'$1').replace(/<[^>]+>/g,'');
+  while((m=re.exec(t))){
+    if(m.index>i)out.push({t:t.slice(i,m.index),f:'r'});
+    if(m[1])out.push({t:m[2],f:'b'});else if(m[3])out.push({t:m[4],f:'r',link:m[5]});else if(m[6])out.push({t:m[7],f:'i'});else if(m[8])out.push({t:m[9],f:'c'});
+    i=m.index+m[0].length;
+  }
+  if(i<t.length)out.push({t:t.slice(i),f:'r'});
+  return out;
+}
+/* break runs into lines that fit a width */
+function pdfWrap(runs,width,size,base){
+  var lines=[],cur=[],cw=0;
+  function push(){lines.push({segs:cur,w:cw});cur=[];cw=0;}
+  runs.forEach(function(r){
+    var f=r.f==='r'&&base?base:r.f,parts=pdfEnc(r.t).split(/( +)/);
+    parts.forEach(function(p){
+      if(!p)return;
+      var w=pdfW(p,f,size);
+      if(/^ +$/.test(p)){if(cur.length){cur.push({t:p,f:f,link:r.link,w:w});cw+=w;}return;}
+      if(cw+w>width&&cur.length){while(cur.length&&/^ +$/.test(cur[cur.length-1].t)){cw-=cur.pop().w;}push();}
+      while(w>width){var k=p.length;while(k>1&&pdfW(p.slice(0,k),f,size)>width)k--;cur.push({t:p.slice(0,k),f:f,link:r.link,w:pdfW(p.slice(0,k),f,size)});push();p=p.slice(k);w=pdfW(p,f,size);}
+      if(p){cur.push({t:p,f:f,link:r.link,w:w});cw+=w;}
+    });
+  });
+  if(cur.length||!lines.length)push();
+  return lines;
+}
+function pdfReport(md,meta){
+  var W=612,H=792,M=54,FOOT=46,pages=[],pg,y;
+  var INK=[0.09,0.1,0.12],MUT=[0.42,0.45,0.5],LINE=[0.86,0.87,0.89],LINK=[0.04,0.4,0.85];
+  function newPage(){pg={ops:[],annots:[]};pages.push(pg);y=H-M;}
+  function op(s){pg.ops.push(s);}
+  function rect(x,yy,w,h,c){op(pdfC(c)+' rg '+pdfN(x)+' '+pdfN(yy)+' '+pdfN(w)+' '+pdfN(h)+' re f');}
+  function stroke(x,yy,w,h,c,lw){op(pdfC(c)+' RG '+pdfN(lw||0.8)+' w '+pdfN(x)+' '+pdfN(yy)+' '+pdfN(w)+' '+pdfN(h)+' re S');}
+  function line(x1,y1,x2,y2,c,lw){op(pdfC(c)+' RG '+pdfN(lw||0.6)+' w '+pdfN(x1)+' '+pdfN(y1)+' m '+pdfN(x2)+' '+pdfN(y2)+' l S');}
+  function text(x,yy,b,f,size,c){op('BT /'+PDF_F[f]+' '+pdfN(size)+' Tf '+pdfC(c)+' rg '+pdfN(x)+' '+pdfN(yy)+' Td '+pdfStr(b)+' Tj ET');}
+  function need(h){if(y-h<M+FOOT-20)newPage();}
+  function drawLine(ln,x,yy,size,color){
+    var cx=x;ln.segs.forEach(function(sg){
+      var c=sg.link?LINK:color;text(cx,yy,sg.t,sg.f,size,c);
+      if(sg.link){pg.annots.push([cx,yy-2,cx+sg.w,yy+size*0.8,sg.link]);line(cx,yy-1.5,cx+sg.w,yy-1.5,LINK,0.5);}
+      cx+=sg.w;
+    });
+  }
+  function para(runs,x,size,lh,color,base){
+    var ls=pdfWrap(runs,W-M-x,size,base);
+    ls.forEach(function(ln){need(lh);y-=lh;drawLine(ln,x,y+lh*0.28,size,color);});
+  }
+  newPage();
+  /* header band */
+  rect(0,H-92,W,92,[0.043,0.051,0.063]);rect(0,H-92,6,92,[0.898,0.22,0.231]);
+  text(M,H-48,pdfEnc(meta.title),'b',22,[1,1,1]);
+  text(M,H-68,pdfEnc(meta.sub),'r',10.5,[0.72,0.75,0.8]);
+  var brand=pdfEnc('FLIGHT OPERATIONS HOME');text(W-M-pdfW(brand,'b',8),H-44,brand,'b',8,[0.72,0.75,0.8]);
+  var org=pdfEnc('Askari Defense · Flight Test');text(W-M-pdfW(org,'r',8),H-56,org,'r',8,[0.55,0.58,0.63]);
+  y=H-92-18;
+  var L=String(md||'').replace(/\r/g,'').split('\n'),i=0,CALL={TIP:[0.13,0.6,0.35],WARNING:[0.88,0.53,0.1],CAUTION:[0.84,0.2,0.2],NOTE:[0.15,0.45,0.85],IMPORTANT:[0.5,0.3,0.85]};
+  while(i<L.length){
+    var l=L[i].replace(/\s+$/,''),m;
+    if(!l.trim()){y-=4;i++;continue;}
+    if(/^\*Compiled /.test(l)){para(pdfRuns(l.replace(/\. Edit anything here\.[^*]*/,'.').replace(/^\*|\*$/g,'')),M,8.5,12,MUT,'i');y-=6;i++;continue;}
+    if(/^##\s+Comments\s*$/.test(l)){var nx=i+1;while(nx<L.length&&!L[nx].trim())nx++;if(nx>=L.length||/^\*Add anything the numbers do not show\.\*$/.test(L[nx].trim())){i=nx+1;continue;}}
+    if((m=/^>\s*\[!(\w+)\]\s*$/.exec(l))){
+      var col=CALL[m[1].toUpperCase()]||CALL.NOTE,body=[];i++;
+      while(i<L.length&&/^>/.test(L[i])){body.push(L[i].replace(/^>\s?/,''));i++;}
+      var lines=[];body.forEach(function(b){lines=lines.concat(pdfWrap(pdfRuns(b),W-2*M-28,11,'r'));});
+      var bh=lines.length*16+18;need(bh+6);y-=bh;
+      rect(M,y,W-2*M,bh,[col[0]*0.12+0.88,col[1]*0.12+0.88,col[2]*0.12+0.88]);rect(M,y,4,bh,col);
+      lines.forEach(function(ln,k){drawLine(ln,M+16,y+bh-9-16*(k+1)+4,11,INK);});
+      y-=10;continue;
+    }
+    if((m=/^(#{1,3})\s+(.*)$/.exec(l))){
+      var lvl=m[1].length,size=lvl===1?16:lvl===2?13.5:11.5;
+      need(size+30);y-=lvl===3?10:16;
+      var hl=pdfWrap(pdfRuns(m[2].replace(/\*\*/g,'')),W-2*M,size,'b');
+      hl.forEach(function(ln){y-=size+3;drawLine(ln,M,y,size,INK);});
+      if(lvl<3){y-=5;line(M,y,W-M,y,LINE,0.7);}
+      y-=6;i++;continue;
+    }
+    if(l.charAt(0)==='|'){
+      var rows=[];
+      while(i<L.length&&L[i].trim().charAt(0)==='|'){var cells=L[i].trim().split('|');cells=cells.slice(1,cells.length-1).map(function(c){return c.trim();});if(!cells.every(function(c){return /^:?-{2,}:?$/.test(c);}))rows.push(cells);i++;}
+      var n=rows.reduce(function(a,r){return Math.max(a,r.length);},0),avail=W-2*M,nat=[];
+      for(var c=0;c<n;c++){nat[c]=24;rows.forEach(function(r,ri){var t=r[c]||'';nat[c]=Math.max(nat[c],pdfW(pdfEnc(t.replace(/\*\*/g,'')),ri===0?'b':'r',9.5)+14);});}
+      var tot=nat.reduce(function(a,b){return a+b;},0),cw=nat.map(function(v){return tot>avail?Math.max(46,v*avail/tot):v;});
+      var cwt=cw.reduce(function(a,b){return a+b;},0);if(cwt<avail){cw[0]+=avail-cwt;}
+      y-=4;
+      rows.forEach(function(r,ri){
+        var cellL=cw.map(function(w,c){return pdfWrap(pdfRuns(r[c]||''),w-12,9.5,ri===0?'b':'r');});
+        var rh=Math.max.apply(null,cellL.map(function(x){return x.length;}))*13+9;
+        need(rh);y-=rh;
+        if(ri===0)rect(M,y,avail,rh,[0.94,0.95,0.96]);
+        var cx=M;cellL.forEach(function(ls,c){ls.forEach(function(ln,k){drawLine(ln,cx+6,y+rh-5-13*(k+1)+3.5,9.5,INK);});cx+=cw[c];});
+        line(M,y,M+avail,y,LINE,0.6);
+      });
+      y-=8;continue;
+    }
+    if((m=/^(\s*)[-*]\s+\[( |x|X)\]\s+(.*)$/.exec(l))){
+      var ind=M+Math.min(3,Math.floor(m[1].length/2))*14;need(14);
+      var bx=ind+1,by=y-11.5;stroke(bx,by,8,8,[0.45,0.48,0.53],0.8);
+      if(/x/i.test(m[2])){line(bx+1.6,by+4.2,bx+3.4,by+2,INK,1.2);line(bx+3.4,by+2,bx+6.8,by+6.6,INK,1.2);}
+      para(pdfRuns(m[3]),ind+15,10,14,INK);i++;continue;
+    }
+    if((m=/^(\s*)(?:[-*]|\d+\.)\s+(.*)$/.exec(l))){
+      var ind2=M+Math.min(3,Math.floor(m[1].length/2))*14;need(14);
+      text(ind2+2,y-10.5,pdfEnc('\u2022'),'b',10,MUT);
+      para(pdfRuns(m[2]),ind2+14,10,14,INK);i++;continue;
+    }
+    para(pdfRuns(l),M,10,14,INK);y-=3;i++;
+  }
+  /* footers and the file */
+  var stamp=new Date().toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  pages.forEach(function(p,k){
+    pg=p;line(M,M-6,W-M,M-6,LINE,0.6);
+    text(M,M-20,pdfEnc('Flight Operations Home · made '+stamp),'r',8,MUT);
+    var pn=pdfEnc('Page '+(k+1)+' of '+pages.length);text(W-M-pdfW(pn,'r',8),M-20,pn,'r',8,MUT);
+  });
+  var objs=[],out='%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n',offs=[];
+  function add(body){objs.push(body);return objs.length;}
+  add('<< /Type /Catalog /Pages 2 0 R >>');add('');
+  ['Helvetica','Helvetica-Bold','Helvetica-Oblique','Courier'].forEach(function(f){add('<< /Type /Font /Subtype /Type1 /BaseFont /'+f+' /Encoding /WinAnsiEncoding >>');});
+  var info=add('<< /Title '+pdfStr(pdfEnc(meta.title+' · '+meta.sub))+' /Producer (Flight Operations Home) >>');
+  var kids=[];
+  pages.forEach(function(p){
+    var st=p.ops.join('\n'),cid=add('<< /Length '+st.length+' >>\nstream\n'+st+'\nendstream');
+    var an=p.annots.map(function(a){return add('<< /Type /Annot /Subtype /Link /Rect ['+[a[0],a[1],a[2],a[3]].map(pdfN).join(' ')+'] /Border [0 0 0] /A << /S /URI /URI '+pdfStr(pdfEnc(a[4]))+' >> >>');});
+    kids.push(add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents '+cid+' 0 R'+(an.length?' /Annots ['+an.map(function(x){return x+' 0 R';}).join(' ')+']':'')+' >>'));
+  });
+  objs[1]='<< /Type /Pages /Kids ['+kids.map(function(x){return x+' 0 R';}).join(' ')+'] /Count '+kids.length+' >>';
+  objs.forEach(function(b,k){offs.push(out.length);out+=(k+1)+' 0 obj\n'+b+'\nendobj\n';});
+  var xref=out.length;
+  out+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offs.map(function(o){return String(o).padStart(10,'0')+' 00000 n \n';}).join('');
+  out+='trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R /Info '+info+' 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+  var bytes=new Uint8Array(out.length);for(var j=0;j<out.length;j++)bytes[j]=out.charCodeAt(j)&255;
+  return bytes;
+}
+/* hand the PDF to the person: the share sheet on a phone, a download on a computer */
+function pdfDeliver(bytes,name,title){
+  var blob=new Blob([bytes],{type:'application/pdf'}),file=null;
+  try{file=new File([blob],name,{type:'application/pdf'});}catch(e){}
+  var touch=/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform||''));
+  if(touch&&file&&navigator.canShare&&navigator.canShare({files:[file]})){
+    return navigator.share({files:[file],title:title}).then(function(){return 'shared';},function(e){return e&&e.name==='AbortError'?'cancelled':pdfDownload(blob,name);});
+  }
+  return Promise.resolve(pdfDownload(blob,name));
+}
+function pdfDownload(blob,name){
+  var u=URL.createObjectURL(blob),a=h('a',{href:u,download:name,style:'display:none'});
+  document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},60000);
+  return 'downloaded';
+}
+
+/* ---------- weekly report: what we flew, how it went, and a rating, saved as an editable Linear page ---------- */
+var RP_PARENT='Weekly Reports',RP_TITLE_RE=/^Weekly Report · Week of (.+)$/;
+var RP_LVL={good:['Good week','TIP'],mixed:['Mixed week','WARNING'],bad:['Below target','CAUTION'],holiday:['Holiday week','NOTE']};
+function rpTitle(ws){return 'Weekly Report · Week of '+ws.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});}
+function rpDocs(){return (data.docs||[]).filter(function(d){return RP_TITLE_RE.test(d.title||'');}).sort(function(a,b){return Date.parse(RP_TITLE_RE.exec(b.title)[1])-Date.parse(RP_TITLE_RE.exec(a.title)[1]);});}
+function rpLast(text,re){var m,last=null;re.lastIndex=0;while((m=re.exec(text)))last=m;return last;}
+/* what one mission page says: its test card go/no-go, its last briefing and its last debrief */
+function rpReadMission(text){
+  var t=String(text||''),o={};
+  var c=/### Go\/no-go when the card was created\s*\n\*\*Result: ([^*]+)\*\*/.exec(t);if(c)o.card=c[1].trim();
+  var b=rpLast(t,/### Go\/no-go briefing · ([^\n]+)\n\*\*Result: ([^*]+)\*\*/g);if(b){o.brief=b[2].trim();o.briefAt=b[1].trim();}
+  var oi=t.indexOf('\n## Objectives');
+  if(oi>=0){var os=t.slice(oi+14),oe=os.indexOf('\n## ');if(oe>=0)os=os.slice(0,oe);o.objs=[];os.split('\n').forEach(function(x){var mm=/^\s*[-*]\s+\[( |x|X)\]\s+(.+)$/.exec(x);if(mm)o.objs.push({t:mm[2].trim(),done:/x/i.test(mm[1])});});}
+  var i=t.lastIndexOf('## Debrief · ');
+  if(i>=0){
+    var d=t.slice(i),nx=d.indexOf('\n## ',4);if(nx>0)d=d.slice(0,nx);
+    var g=function(re){var m=re.exec(d);return m?m[1].replace(/\s+/g,' ').trim():'';};
+    o.outcome=g(/\*\*Outcome:\*\*\s*([^\n]+)/);o.tested=g(/\*\*What we tested:\*\*\s*([^\n]+)/);o.results=g(/\*\*Results:\*\*\s*([^\n]+)/);
+    o.problems=g(/\*\*Problems and follow-ups:\*\*\s*([^\n]+)/);o.packs=g(/\*\*Packs used:\*\*\s*(\d+)/);
+    o.debriefAt=g(/^## Debrief · ([^\n]+)/);
+  }
+  return o;
+}
+async function rpBuild(ws){
+  var w=compute(ws),k=wkey(ws),isCur=k===wkey(weekStart(new Date()));
+  var flown=w.missions.filter(function(m){return !isPlanned(m);}),later=w.missions.filter(isPlanned);
+  var info={};
+  if(mcpNs){
+    for(var i=0;i<w.missions.length;i+=4){
+      await Promise.all(w.missions.slice(i,i+4).map(async function(m){
+        try{var r=await mcpNs.callTool(SERVER,'get_document',{id:m.id},{cache:{refresh:true}});info[m.id]=rpReadMission(parsePayload(r).content);}catch(e){info[m.id]={err:true};}
+      }));
+    }
+  }
+  var cnt={Success:0,Partial:0,Problems:0},noDeb=[];
+  flown.forEach(function(m){var o=info[m.id]||{};if(cnt[o.outcome]!=null)cnt[o.outcome]++;else noDeb.push(m);});
+  var R=w.rows,why=[],lvl;
+  if(w.holiday&&!flown.length){lvl='holiday';why.push(w.holiday+': no targets this week.');}
+  else{
+    lvl=w.score>=100?'good':w.score>=70?'mixed':'bad';
+    why.push('Weekly score '+w.score+'% ('+verdict(w,isCur).toLowerCase()+').');
+    why.push('Validation missions '+R.val.actual+' of '+R.val.target+(R.val.actual>=R.val.target?', target met':', short by '+(R.val.target-R.val.actual))+'.');
+    why.push('Development missions '+R.dev.actual+' of '+R.dev.target+(R.dev.actual>=R.dev.target?', target met':', short by '+(R.dev.target-R.dev.actual))+'.');
+    if(w.extra)why.push(plural(w.extra,'extra mission')+' above target (+'+w.extraBonus+' points).');
+    if(w.doneCount)why.push(plural(w.doneCount,'objective')+' completed (+'+w.bonus+' points).');
+    if(cnt.Problems){why.push(plural(cnt.Problems,'mission')+' debriefed with problems.');if(lvl==='good'&&cnt.Problems>=cnt.Success)lvl='mixed';}
+    if(cnt.Success)why.push(plural(cnt.Success,'mission')+' debriefed as a success'+(cnt.Partial?', '+cnt.Partial+' partial':'')+'.');
+    else if(cnt.Partial)why.push(plural(cnt.Partial,'mission')+' debriefed as partial.');
+    if(noDeb.length)why.push(plural(noDeb.length,'flown mission')+' not debriefed yet, so '+(noDeb.length===1?'its':'their')+' outcome is unknown.');
+    if(!flown.length&&R.val.actual+R.dev.actual===0){why.push('No missions flown'+(isCur?' yet this week.':' this week.'));if(!w.doneCount)lvl='bad';}
+    else if(!flown.length)why.push('The mission counts were entered by hand; no mission pages are dated this week, so there are no outcomes to read.');
+    if(isCur)why.push('The week is not over, so this rating can still change.');
+  }
+  var LV=RP_LVL[lvl],stamp=new Date().toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  var L=['*Compiled by Flight Operations Home on '+stamp+' from Linear. Edit anything here. In the app, Rebuild from data replaces this page with a fresh copy.*','',
+    '> [!'+LV[1]+']','> **'+LV[0]+'** · weekly score '+w.score+'% · '+range(ws),'',
+    '## Summary','','| | Done | Target | |','| -- | -- | -- | -- |',
+    '| Validation missions | '+R.val.actual+' | '+R.val.target+' | '+(R.val.actual>=R.val.target?'Met':'Missed by '+(R.val.target-R.val.actual))+' |',
+    '| Development missions | '+R.dev.actual+' | '+R.dev.target+' | '+(R.dev.actual>=R.dev.target?'Met':'Missed by '+(R.dev.target-R.dev.actual))+' |',
+    '| '+mdClean(cfg.project||'Major project').replace(/\|/g,'/')+' | '+(R.proj.active?R.proj.actual+'%':'Not logged')+' | 100% | |',
+    '| Objectives completed | '+w.doneCount+' | No limit | +'+w.bonus+' points |'];
+  L.push('| Extra missions | '+w.extra+' | Above target | +'+w.extraBonus+' points |');
+  L.push('','**Why this rating:**');why.forEach(function(x){L.push('- '+x);});
+  L.push('','## Missions flown');
+  if(!flown.length)L.push('*None.*');
+  flown.forEach(function(m){
+    var o=info[m.id]||{},u=safeUrl(m.url);
+    L.push('','### '+mdClean(m.title));
+    L.push('- **Outcome:** '+(o.outcome||'Not debriefed yet'));
+    if(o.brief||o.card)L.push('- **Go/no-go:** '+(o.brief?o.brief+' (briefing '+o.briefAt+')':o.card+' (when the test card was made)'));
+    if(o.objs&&o.objs.length)L.push('- **Objectives:** '+o.objs.map(function(x){return mdClean(x.t)+(x.done?' (done)':' (open)');}).join(' · '));
+    if(o.tested)L.push('- **Tested:** '+mdClean(o.tested));
+    if(o.results)L.push('- **Results:** '+mdClean(o.results));
+    if(o.problems)L.push('- **Problems and follow-ups:** '+mdClean(o.problems));
+    if(o.packs)L.push('- **Packs used:** '+o.packs);
+    if(o.err)L.push('- _Could not read this mission page.*');
+    if(u)L.push('- [Open the mission page]('+u+')');
+  });
+  if(later.length){L.push('','## Still planned this week');later.forEach(function(m){var o=info[m.id]||{},u=safeUrl(m.url);L.push('- '+(u?'['+mdClean(m.title)+']('+u+')':mdClean(m.title))+(o.brief||o.card?' · go/no-go: '+(o.brief||o.card):'')+(o.objs&&o.objs.length?' · objectives: '+o.objs.map(function(x){return mdClean(x.t);}).join(', '):''));});}
+  var probs=flown.map(function(m){var o=info[m.id]||{};return o.problems?mdClean(m.title)+': '+mdClean(o.problems):null;}).filter(Boolean);
+  if(probs.length){L.push('','## Follow-ups');probs.forEach(function(x){L.push('- [ ] '+x);});}
+  var objs=[],seen={};
+  w.wk.objectives.forEach(function(t){var n=norm(t);if(!seen[n]){seen[n]=1;objs.push(t);}});
+  w.objsAuto.forEach(function(i){var n=norm(i.title);if(!seen[n]){seen[n]=1;objs.push(i.title);}});
+  L.push('','## Objectives completed');L.push.apply(L,objs.length?objs.map(function(x){return '- '+mdClean(x);}):['*None logged.*']);
+  if(opsIn&&rqLoaded){
+    var we=addDays(ws,7).getTime(),rq=reqAll.filter(function(r){var t=Date.parse(r.at||'');return t>=ws.getTime()&&t<we;});
+    if(rq.length){var sc={};rq.forEach(function(r){var st=statusOf(r);sc[st]=(sc[st]||0)+1;});
+      L.push('','## Flight requests received','- '+plural(rq.length,'request')+(sc.accepted?' · '+sc.accepted+' accepted':'')+(sc.declined?' · '+sc.declined+' declined':'')+(sc.new||sc.info?' · '+((sc.new||0)+(sc.info||0))+' still open':''));}
+  }
+  if(w.wk.notes&&w.wk.notes.trim())L.push('','## Notes from the week',mdClean(w.wk.notes));
+  L.push('','## Comments','*Add anything the numbers do not show.*');
+  return {md:L.join('\n')+'\n',lvl:lvl};
+}
+var rp={};
+function rpRender(){
+  if(!rp.el)return;
+  var editing=rp.mode==='edit';
+  rp.bPrev.setAttribute('aria-pressed',String(!editing));rp.bEdit.setAttribute('aria-pressed',String(editing));
+  rp.ta.hidden=!editing;rp.view.hidden=editing;
+  if(!editing){rp.view.textContent='';var xb=h('div',{class:'x-md',style:'padding:0'});mdView(xb,rp.ta.value||(rp.state==='loading'?'*Reading Linear…*':''),'rp-'+rp.key);rp.view.appendChild(xb);}
+  var u=rp.doc&&safeUrl(rp.doc.url);rp.link.textContent='';if(u)rp.link.appendChild(h('a',{href:u,target:'_blank',rel:'noopener',text:'Open this report in Linear'}));
+  rp.save.textContent=rp.busy?'Saving to Linear…':rp.doc?'Save changes to Linear':'Save to Linear (editable there)';
+  rp.save.disabled=!canWrite||!mcpNs||rp.busy||rp.state==='loading'||!rp.ta.value.trim();
+  rp.rebuild.disabled=rp.busy||rp.state==='loading';
+  rp.pdf.disabled=rp.state==='loading'||!rp.ta.value.trim();
+  rp.save.hidden=rp.rebuild.hidden=!canWrite;
+}
+async function rpGenerate(){
+  rp.state='loading';rp.msg.textContent='Reading this week from Linear…';rp.msg.className='s mut';rpRender();
+  try{var r=await rpBuild(fromKey(rp.key));rp.ta.value=r.md;rp.state='ready';rp.dirty=!!rp.doc;rp.msg.textContent=rp.doc?'Rebuilt from the data. Save to replace the report in Linear.':'A draft from this week\u2019s data. Edit it if you like, then save it to Linear.';}
+  catch(e){rp.state='ready';rp.msg.textContent='Could not read everything from Linear. Try again.';rp.msg.className='s bad';}
+  rpRender();
+}
+async function openReport(key,opener,keepOpen){
+  var ws=fromKey(key);
+  if(!rp.el){
+    rp.ta=h('textarea',{class:'fta rpta',maxlength:'60000','aria-label':'Weekly report text (Markdown)'});
+    rp.view=h('div',{class:'group rpview'});
+    rp.bPrev=h('button',{type:'button',text:'Report'});rp.bEdit=h('button',{type:'button',text:'Edit'});
+    rp.bPrev.addEventListener('click',function(){rp.mode='view';rpRender();});rp.bEdit.addEventListener('click',function(){rp.mode='edit';rpRender();rp.ta.focus();});
+    rp.ta.addEventListener('input',function(){rp.dirty=true;rpRender();});
+    rp.msg=h('div',{class:'s mut',style:'padding:0 16px'});rp.link=h('div',{class:'s',style:'padding:0 16px'});
+    rp.save=h('button',{type:'button',class:'primary',style:'background:var(--card2);color:var(--ink)'});rp.save.addEventListener('click',rpSave);
+    rp.pdf=h('button',{type:'button',class:'primary',text:'Download PDF'});rp.pdf.addEventListener('click',rpPdf);
+    rp.wk=h('select',{class:'fin',id:'rp-week','aria-label':'Which week'});rp.wk.addEventListener('change',function(){openReport(rp.wk.value,null,true);});
+    rp.rebuild=h('button',{type:'button',class:'linkbtn',text:'Rebuild from data'});
+    rp.rebuild.addEventListener('click',function(){if(rp.dirty&&rp.doc&&!confirm('Replace the report text with a fresh copy built from the data? Your edits are kept in Linear until you save.'))return;rpGenerate();});
+    rp.el=h('div',{class:'set'},h('div',{class:'group'},h('div',{class:'frow'},h('label',{for:'rp-week',text:'Week'}),rp.wk)),h('div',{style:'height:12px'}),
+      rp.pdf,h('div',{style:'height:14px'}),
+      h('div',{style:'display:flex;justify-content:center;margin-bottom:12px'},h('div',{class:'seg wkseg',role:'group','aria-label':'Report view'},rp.bPrev,rp.bEdit)),rp.view,rp.ta,h('div',{style:'height:10px'}),rp.msg,rp.link,h('div',{style:'height:12px'}),rp.save,h('div',{style:'display:flex;justify-content:center;margin-top:6px'},rp.rebuild));
+  }
+  rp.key=key;rp.mode='view';rp.busy=false;rp.dirty=false;rp.ta.value='';rp.msg.textContent='';rp.msg.className='s mut';
+  rp.doc=docByTitle(rpTitle(ws));
+  rp.wk.textContent='';var cw=weekStart(new Date()),seen=false;
+  for(var q=0;q<26;q++){var wsq=addDays(cw,-7*q),kq=wkey(wsq);if(kq===key)seen=true;rp.wk.appendChild(h('option',{value:kq,text:(q===0?'This week · ':q===1?'Last week · ':'')+range(wsq)+', '+wsq.getFullYear()}));}
+  if(!seen)rp.wk.appendChild(h('option',{value:key,text:range(ws)+', '+ws.getFullYear()}));
+  rp.wk.value=key;
+  sheet.mode='report';$('sheet-title').textContent='Weekly report';$('sh-nav').style.visibility='hidden';
+  if(!keepOpen){mount(rp.el);show(opener);}
+  if(rp.doc&&mcpNs){
+    rp.state='loading';rpRender();
+    try{var r=await mcpNs.callTool(SERVER,'get_document',{id:rp.doc.id},{cache:{refresh:true}});if(rp.key!==key)return;rp.ta.value=String(parsePayload(r).content||'');rp.state='ready';rp.msg.textContent='Saved in Linear. Tap Edit to change it.';}
+    catch(e){rp.state='ready';rp.msg.textContent='Could not read the saved report from Linear.';rp.msg.className='s bad';}
+    rpRender();
+  }else rpGenerate();
+}
+function rpPdf(){
+  var text=rp.ta.value.trim();if(!text)return;
+  var ws=fromKey(rp.key),name='Weekly-Report-'+rp.key+'.pdf';
+  try{
+    var bytes=pdfReport(text,{title:'Weekly Report',sub:'Week of '+range(ws)+', '+ws.getFullYear()});
+    pdfDeliver(bytes,name,'Weekly Report · '+range(ws)).then(function(r){
+      if(r==='downloaded'){rp.msg.textContent='PDF saved: '+name+'.';rp.msg.className='s ok';}
+      else if(r==='shared'){rp.msg.textContent='PDF shared.';rp.msg.className='s ok';}
+    });
+  }catch(e){rp.msg.textContent='Could not make the PDF.';rp.msg.className='s bad';}
+}
+async function rpSave(){
+  if(!canWrite||!mcpNs||rp.busy)return;
+  var text=rp.ta.value.replace(/\r/g,'').trim();if(!text)return;
+  rp.busy=true;rpRender();
+  try{
+    if(rp.doc){await mcpNs.callTool(SERVER,'save_document',{id:rp.doc.id,content:text+'\n'});}
+    else{
+      var par=docByTitle(RP_PARENT);
+      if(!par){var pr=parsePayload(await mcpNs.callTool(SERVER,'save_document',{title:RP_PARENT,initiative:'I-9',content:'One report per week: what we flew, the outcomes and a rating. Made in Flight Operations Home and editable here.\n'}));if(!pr.id)throw new Error('no parent');par={id:pr.id,title:RP_PARENT,url:pr.url};data.docs.push(par);}
+      var title=rpTitle(fromKey(rp.key)),res=parsePayload(await mcpNs.callTool(SERVER,'save_document',{title:title,parentDocument:par.id,content:text+'\n'}));
+      if(!res.id)throw new Error('no id');
+      rp.doc={id:res.id,title:title,url:res.url,parentDocument:{title:RP_PARENT}};data.docs.push(rp.doc);
+    }
+    rp.busy=false;rp.dirty=false;rp.mode='view';rp.msg.textContent='Saved to Linear.';rp.msg.className='s ok';rpRender();toast('Weekly report saved to Linear');homeSync(true);
+  }catch(e){rp.busy=false;rp.msg.textContent='Could not save to Linear. Nothing was changed. Try again.';rp.msg.className='s bad';rpRender();}
+}
+
+/* ---------- the Linear initiative page: kept up to date by the app, so it always matches ---------- */
+var HS_ANCHOR='## 🧭 Quick Navigation',HS_MARK='*Updated automatically by Flight Operations Home',hs={t:null,busy:false,last:0,sent:''};
+var HS_LINKS={apps:'https://github.com/west-afk/Askari-Flight-Test-Apps',phone:'https://west-afk.github.io/flight-ops-home/'};
+function hsWeekLine(ws,label){var w=compute(ws),R=w.rows;return '- **'+label+' ('+range(ws)+'):** '+w.score+'% · '+verdict(w,label==='This week')+' · validation '+R.val.actual+'/'+R.val.target+' · development '+R.dev.actual+'/'+R.dev.target+(R.proj.active?' · '+mdClean(cfg.project)+' '+R.proj.actual+'%':'')+' · '+plural(w.doneCount,'objective');}
+function hsBlock(){
+  var ws=weekStart(new Date()),stamp=new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+  var L=['> [!TIP]','> **Flight Operations Home** · ['+'Download for Windows, Linux and phones]('+HS_LINKS.apps+') · [Open on your phone]('+HS_LINKS.phone+')',
+    '> The team\u2019s app: the weekly log with activity rings, Mission Notes with test cards and go/no-go briefings, weekly reports, weather and airspace, equipment, the library and flight requests. Everything it saves lands here in Linear.','',
+    '## 📡 This week',HS_MARK+' · '+stamp+'*',''];
+  L.push(hsWeekLine(ws,'This week'));L.push(hsWeekLine(addDays(ws,-7),'Last week'));
+  var up=data.missions.filter(isUpcoming).sort(function(a,b){return a.date-b.date;}).slice(0,3);
+  L.push('- **Next missions:** '+(up.length?up.map(function(m){var u=safeUrl(m.url);return u?'['+mdClean(m.title)+']('+u+')':mdClean(m.title);}).join(' · '):'none planned'));
+  var rd=rpDocs()[0];
+  L.push('- **Latest weekly report:** '+(rd?(safeUrl(rd.url)?'['+rd.title.replace('Weekly Report · ','')+']('+rd.url+')':rd.title):'none yet'));
+  return L.join('\n');
+}
+function hsRest(desc){
+  var i=desc.indexOf(HS_ANCHOR),rest=i>=0?desc.slice(i):desc.replace(/^[\s\S]*?[_*]Updated automatically by Flight Operations Home[^\n]*\n(?:\s*\n)?(?:- [^\n]*\n?)*/,'').trim();
+  rest=rest.replace('Every flight test, 10/02 to 12/10, with Slack transcripts','Every flight test since 10/02: test cards, go/no-go briefings, debriefs and Slack transcripts');
+  var par=docByTitle(RP_PARENT),pu=par&&safeUrl(par.url);
+  if(pu&&rest.indexOf('[Weekly Reports]')<0){
+    var ls=rest.split('\n'),at=-1;ls.forEach(function(l,j){if(l.indexOf('[Validation/Mission Notes]')>=0)at=j;});
+    if(at>=0){ls.splice(at+1,0,'| 📝 | [Weekly Reports](<'+pu+'>) | One report per week: what we flew, the outcomes and a rating |');rest=ls.join('\n');}
+  }
+  return rest;
+}
+function hsSame(a,b){var f=function(x){return String(x||'').replace(/[_*]Updated automatically by Flight Operations Home[^\n]*/,'').replace(/\s+/g,' ').trim();};return f(a)===f(b);}
+function homeSync(now){
+  if(!canWrite||!mcpNs||!data.loaded)return;
+  clearTimeout(hs.t);
+  var wait=now?600:Math.max(5000,120000-(Date.now()-hs.last));
+  hs.t=setTimeout(hsRun,wait);
+}
+async function hsRun(){
+  if(hs.busy||!canWrite||!mcpNs)return;hs.busy=true;
+  try{
+    var cur=parsePayload(await mcpNs.callTool(SERVER,'get_initiative',{query:'I-9'},{cache:{refresh:true}}));
+    var desc=String(cur.description||(cur.initiative&&cur.initiative.description)||'');
+    if(!desc&&!cur.id&&!cur.name)throw new Error('initiative not readable');
+    var next=hsBlock()+'\n\n'+hsRest(desc);
+    if(!hsSame(next,desc)){await mcpNs.callTool(SERVER,'save_initiative',{id:'I-9',description:next});hs.sent=next;}
+    hs.last=Date.now();
+  }catch(e){hs.last=Date.now();}
+  finally{hs.busy=false;}
 }
 
 /* ---------- mission planning ---------- */
@@ -848,12 +1273,13 @@ function buildPlan(f){
   var d=fromKey(f.date);
   var L=[PLAN_TAG,'','**Date:** '+d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})];
   if(f.site)L.push('**Site:** '+mdClean(f.site).replace(/\s+/g,' '));
+  if(f.card)L.push('',f.card.replace(/\s+$/,''));
   L.push('','## Objectives');
-  var ob=listLines(f.objectives);L.push.apply(L,ob.length?ob.map(function(x){return '- [ ] '+x}):['_None yet._']);
+  var ob=listLines(f.objectives);L.push.apply(L,ob.length?ob.map(function(x){return '- [ ] '+x}):['*None yet.*']);
   L.push('','## Packing list');
-  var pk=listLines(f.packing);L.push.apply(L,pk.length?pk.map(function(x){return '- [ ] '+x}):['_None yet._']);
+  var pk=listLines(f.packing);L.push.apply(L,pk.length?pk.map(function(x){return '- [ ] '+x}):['*None yet.*']);
   if(f.files&&f.files.length){L.push('','## Files');f.files.forEach(function(x){L.push('- \uD83D\uDCCE ['+x.name+']('+x.url+')')});}
-  L.push('','## Notes');L.push(mdClean(f.notes)||'_No notes yet._');
+  L.push('','## Notes');L.push(mdClean(f.notes)||'*No notes yet.*');
   return L.join('\n')+'\n';
 }
 function missionRowEl(m){
@@ -913,26 +1339,247 @@ function renderMissions(){
   if(view!=='upcoming'){months(past);shown+=past.length;}
   if(!shown){
     var msg=q?'Nothing matches that search.'
-      :view==='upcoming'?'Nothing is planned yet.'+(opsIn?' Tap + to plan a mission.':'')
-      :view==='past'?'No past missions yet.':'No missions yet.'+(opsIn?' Tap + to plan one.':'');
+      :view==='upcoming'?'Nothing is planned yet.'+(opsIn?' Tap Test card to create one.':'')
+      :view==='past'?'No past missions yet.':'No missions yet.'+(opsIn?' Tap Test card to create one.':'');
     box.appendChild(h('div',{class:'group'},h('div',{class:'row'},h('div',{class:'grow s mut',text:msg}))));
   }
 }
 function renderMissionEntry(){
   var tot=data.missions.filter(isPlanned).length;
   $('mp-count').textContent=data.missions.length?String(data.missions.length):'';
-  $('mp-sub').textContent=data.loaded?(tot?plural(tot,'mission')+' planned · notes sync with Linear':'Plan missions and keep notes in Linear'):'Plan missions and keep notes';
+  $('mp-sub').textContent=data.loaded?(tot?plural(tot,'mission')+' planned · test cards and notes in Linear':'Test cards and mission notes in Linear'):'Test cards and mission notes';
 }
 $('mp-q').addEventListener('input',renderMissions);
 
-/* new mission form */
+
+/* ---------- test card: flight window, crew, go/no-go and the preflight checklist ---------- */
+var TC_LVL={go:'Clear to fly',caution:'Proceed with caution',stop:'Not clear to fly'};
+var tc={loc:null,conds:null,air:null,cErr:'',aErr:'',tok:0,sTok:0,cands:null,searching:false,picking:false,msg:'',at:0};
+function tcTime(hm){var p=String(hm||'').split(':'),hh=+p[0],mm=+p[1]||0;if(!isFinite(hh))return hm;return (hh%12||12)+(mm?':'+pad2(mm):'')+(hh<12?' AM':' PM');}
+function tcMin(hm){var p=String(hm||'').split(':');return (+p[0])*60+(+p[1]||0);}
+/* the hours of one day's flight window at the place, in the shape the flight check uses */
+function tcWindowFor(dateKey,t0,t1,conds){
+  if(!dateKey||!/^\d{4}-\d{2}-\d{2}$/.test(dateKey))return {err:'Pick a date.'};
+  if(!t0||!t1||tcMin(t1)<=tcMin(t0))return {err:'The flight window has to end after it starts.'};
+  var hr=conds&&conds.hourly&&conds.hourly.ok?conds.hourly.data:[];
+  var off=hr.length?String(hr[0].start).slice(19):'';
+  var A=off?Date.parse(dateKey+'T'+t0+':00'+off):new Date(dateKey+'T'+t0+':00').getTime();
+  var B=off?Date.parse(dateKey+'T'+t1+':00'+off):new Date(dateKey+'T'+t1+':00').getTime();
+  var today=hr.length?String(hr[0].start).slice(0,10):wkey(new Date()),now=Date.now();
+  var dl=fromKey(dateKey).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'});
+  var w={a:A,b:B,tA:A,tB:B,future:dateKey!==today,windLbl:'Forecast wind in the window',
+    label:dl+', '+tcTime(t0)+' to '+tcTime(t1)+' at the location'};
+  if(dateKey<today)w.past=true;
+  else if(dateKey===today&&B<=now)w.over=true;
+  var h0=tcMin(t0)/60,h1=tcMin(t1)/60;
+  w.hours=hr.filter(function(p){
+    var st=String(p.start);if(st.slice(0,10)!==dateKey)return false;
+    var hh=+st.slice(11,13);if(!(hh+1>h0&&hh<h1))return false;
+    return w.future||Date.parse(st)+3600e3>now;
+  });
+  if(!w.future&&w.a<now)w.a=w.tA=now;
+  w.beyond=!w.past&&!w.over&&!w.hours.length&&hr.length>0&&dateKey>String(hr[hr.length-1].start).slice(0,10);
+  return w;
+}
+/* the go/no-go written into the mission page, so there is a record of what conditions looked like */
+function tcSnapshot(w,v,X,loc){
+  var stamp=new Date().toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+  var L=['**Result: '+(TC_LVL[v.lvl]||'Not checked')+'**','*Checked '+stamp+' for '+w.label+' ('+mdClean(loc.name)+').*'];
+  var tag={stop:'**Not clear:** ',caution:'**Caution:** ',ok:'OK: ',note:'Note: '};
+  v.R.forEach(function(r){L.push('- '+(tag[r.l]||'')+mdClean(r.t));});
+  var c=X.conds;
+  if(!w.future&&c&&c.metar&&c.metar.ok&&c.metar.data[0]){var m=c.metar.data[0];L.push('','Nearest METAR, '+m.id+' ('+m.distNm+' nm '+m.dir+'): `'+String(m.raw||'').replace(/`/g,'')+'`');}
+  L.push('','*Limits: caution above '+v.L.caution+' mph, not clear above '+v.L.stop+' mph, visibility under '+v.L.vis+' SM, ceiling under '+v.L.ceil.toLocaleString('en-US')+' ft. Sources: National Weather Service forecast and alerts, Aviation Weather Center METARs, FAA TFR list. NOTAMs are not included. This is a decision aid; the remote pilot in command makes the go/no-go call.*');
+  return L.join('\n');
+}
+function tcSameLoc(x,y){return x&&y&&Math.abs(x.lat-y.lat)<0.0005&&Math.abs(x.lon-y.lon)<0.0005;}
+function tcFetch(){
+  var loc=tc.loc;if(!WXN||!loc)return;
+  if(tcSameLoc(wx.loc,loc)&&wx.conds&&wx.air&&Date.now()-wx.stamp<600000){tc.conds=wx.conds;tc.air=wx.air;tc.cErr='';tc.aErr='';tc.at=wx.stamp;tcRender();return;}
+  var tk=++tc.tok;tc.conds=null;tc.air=null;tc.cErr='';tc.aErr='';tcRender();
+  WXN.wxConditions(loc.lat,loc.lon).then(function(r){if(tk!==tc.tok)return;tc.conds=r;tc.at=Date.now();tcRender();},
+    function(e){if(tk!==tc.tok)return;tc.cErr=wxErrText(e);tcRender();});
+  WXN.wxAirspace(loc.lat,loc.lon,'').then(function(r){if(tk!==tc.tok)return;tc.air=r;tcRender();},
+    function(e){if(tk!==tc.tok)return;tc.aErr=wxErrText(e);tcRender();});
+}
+function tcSetLoc(c){
+  tc.loc={name:c.name,detail:c.detail||'',lat:+c.lat,lon:+c.lon};tc.cands=null;tc.picking=false;tc.msg='';
+  if(nm.site&&!nm.site.value.trim())nm.site.value=c.name;
+  wxRemember(tc.loc);tcFetch();
+}
+function tcSearch(q){
+  q=String(q||'').trim();if(!WXN)return;
+  if(!q){tc.msg='Type a town, ZIP code or airport code.';tcRender();return;}
+  var tk=++tc.sTok;tc.searching=true;tc.msg='';tc.cands=null;tcRender();
+  WXN.wxSearch(q).then(function(r){if(tk!==tc.sTok)return;tc.searching=false;if(r.length===1)tcSetLoc(r[0]);else{tc.cands=r;tcRender();}},
+    function(e){if(tk!==tc.sTok)return;tc.searching=false;tc.msg=wxErrText(e);tcRender();});
+}
+function tcRender(){
+  if(!nm.locBox)return;
+  var box=nm.locBox;box.textContent='';
+  if(!WXN){box.appendChild(h('div',{class:'row'},h('div',{class:'grow s mut',text:'The live go/no-go check runs in the desktop and phone apps. You can still create the test card here.'})));tcVerdict();return;}
+  if(tc.loc){
+    var ch=h('button',{type:'button',class:'linkbtn',text:tc.picking?'Cancel':'Change'});
+    ch.addEventListener('click',function(){tc.picking=!tc.picking;tc.cands=null;tc.msg='';tcRender();if(tc.picking&&nm.locQ)nm.locQ.focus();});
+    box.appendChild(h('div',{class:'row'},h('div',{class:'grow'},h('div',{class:'t',text:tc.loc.name}),h('div',{class:'s',text:(tc.loc.detail?tc.loc.detail+' · ':'')+tc.loc.lat.toFixed(4)+', '+tc.loc.lon.toFixed(4)})),ch));
+  }
+  if(!tc.loc||tc.picking){
+    nm.locQ=h('input',{type:'text',class:'fin',id:'tc-q',maxlength:'80',placeholder:'Town, ZIP code or airport code','aria-label':'Weather location',autocomplete:'off'});
+    var go=h('button',{type:'submit',class:'sbtn',text:tc.searching?'Finding…':'Find'});
+    var f=h('form',{class:'prow',style:'display:flex;gap:8px'},nm.locQ,go);
+    f.addEventListener('submit',function(e){e.preventDefault();tcSearch(nm.locQ.value);});
+    var fr=h('div',{class:'frow'},h('label',{for:'tc-q',text:'Weather location for the go/no-go check'}),f);
+    var rec=wxRecent();
+    if(rec.length){var chips=h('div',{class:'pchips'});rec.forEach(function(x){var b=h('button',{type:'button',class:'pchip',text:x.name});b.addEventListener('click',function(){tcSetLoc(x);});chips.appendChild(b);});fr.appendChild(chips);}
+    if(tc.msg)fr.appendChild(h('div',{class:'s bad',text:tc.msg}));
+    if(tc.cands){
+      if(!tc.cands.length)fr.appendChild(h('div',{class:'s mut',text:'No places found. Try a nearby town or a ZIP code.'}));
+      tc.cands.slice(0,8).forEach(function(c){var b=h('button',{type:'button',class:'logrow'},h('div',{class:'logmain'},h('div',{class:'t',text:c.name}),h('div',{class:'s',text:c.detail||''})));b.addEventListener('click',function(){tcSetLoc(c);});fr.appendChild(b);});
+    }
+    box.appendChild(fr);
+  }
+  tcVerdict();
+}
+function tcVerdict(){
+  var box=nm.vbox;if(!box)return;box.textContent='';
+  if(!WXN)return;
+  if(!tc.loc){box.appendChild(wxNote('Pick a weather location to check go/no-go for this date and flight window.'));return;}
+  var w=tcWindowFor(nm.date.value,nm.t0.value,nm.t1.value,tc.conds);
+  if(w.err){box.appendChild(wxNote(w.err,'bad'));return;}
+  if(w.past){box.appendChild(wxNote('This date has passed, so conditions are not checked.'));return;}
+  if(w.over){box.appendChild(wxNote('This flight window has already ended today.'));return;}
+  var v=wxVerdict(w,tc);
+  box.appendChild(wxBanner(w,v));
+  if(w.beyond)box.appendChild(wxNote('The forecast reaches about 7 days ahead, so wind and rain are not checked yet. On the mission page, tap Record go/no-go briefing closer to the day.'));
+  var again=h('button',{type:'button',class:'linkbtn',text:'Check again'});
+  again.addEventListener('click',function(){tc.at=0;var keep=wx.stamp;wx.stamp=0;tcFetch();wx.stamp=keep;});
+  box.appendChild(h('div',{class:'row'},h('div',{class:'grow s mut',text:v.lvl==='wait'?'Reading the forecast, airport reports and TFRs…':'Checked at '+new Date(tc.at||Date.now()).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'. This is saved on the mission page when you create the card.'}),again));
+}
+/* the test card part of the mission page */
+function tcCard(){
+  var L=['## Test card','**Flight window:** '+nm.t0.value+' to '+nm.t1.value+' local ('+tcTime(nm.t0.value)+' to '+tcTime(nm.t1.value)+')'];
+  if(tc.loc)L.push('**Weather location:** '+mdClean(tc.loc.name).replace(/·/g,'-')+' · '+tc.loc.lat.toFixed(4)+', '+tc.loc.lon.toFixed(4));
+  var air=mdClean(nm.air.value).replace(/\s+/g,' ');if(air)L.push('**Aircraft:** '+air);
+  var att=mdClean(nm.att.value).replace(/\s+/g,' ').replace(/\s*,\s*/g,', ').replace(/^,\s*|,\s*$/g,'');
+  if(att)L.push('**Attendees:** '+att);
+  var r=nm.reqSel;
+  if(r){var ru=safeUrl(r.url),rt=mdClean((r.type||'Flight')+' request from '+(r.name||'someone')+(r.date?', '+r.date:'')).replace(/[\[\]]/g,'');L.push('**Flight request:** '+(ru?'['+rt+']('+ru+')':rt));}
+  L.push('','### Go/no-go when the card was created');
+  var w=tc.loc&&WXN?tcWindowFor(nm.date.value,nm.t0.value,nm.t1.value,tc.conds):null;
+  var v=w&&!w.err&&!w.past&&!w.over?wxVerdict(w,tc):null;
+  if(v&&v.lvl!=='wait'){L.push(tcSnapshot(w,v,tc,tc.loc));if(w.beyond)L.push('','*The forecast did not reach this date yet. Record a go/no-go briefing closer to the day.*');}
+  else L.push('*Not checked when the card was created. Use Record go/no-go briefing in Flight Operations Home on the day.*');
+  L.push('','### Preflight checklist');
+  var items=nm.ckEls.map(function(c){return (c.checked?'- [x] ':'- [ ] ')+mdClean(c.value);});
+  L.push.apply(L,items.length?items:['*No checklist items.*']);
+  return L.join('\n');
+}
+function tcChecklist(items){
+  nm.ckBox.textContent='';
+  nm.ckEls=items.map(function(label,i){
+    var id='tc-ck'+i,cb=h('input',{type:'checkbox',id:id,value:label});
+    nm.ckBox.appendChild(h('label',{class:'opt tcck',for:id},cb,h('span',{class:'ob',text:label})));
+    return cb;
+  });
+}
+function tcAddItem(){
+  var t=mdClean(nm.ckNew.value).replace(/\s+/g,' ').slice(0,140);if(!t)return;
+  var items=nm.ckEls.map(function(c){return c.value;}),was=nm.ckEls.map(function(c){return c.checked;});
+  if(items.indexOf(t)<0){items.push(t);was.push(false);tcChecklist(items);nm.ckEls.forEach(function(c,i){c.checked=was[i];});}
+  nm.ckNew.value='';nm.ckNew.focus();
+}
+function tcReqs(){
+  var sel=nm.req;if(!sel)return;
+  var cur=sel.value;sel.textContent='';
+  sel.appendChild(h('option',{value:'',text:rqLoaded?'None':'Loading requests…'}));
+  var list=reqAll.filter(function(r){return statusOf(r)!=='declined';}).slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));});
+  list.forEach(function(r){sel.appendChild(h('option',{value:r.id,text:(r.date?fmt(fromKey(r.date),{month:'short',day:'numeric'}):'No date')+' · '+r.type+' · '+r.site+' · '+r.name+(statusOf(r)==='accepted'?' (accepted)':'')}));});
+  sel.value=cur;nm.reqRow.hidden=!opsIn;
+}
+function tcUseReq(){
+  var r=reqAll.filter(function(x){return x.id===nm.req.value;})[0]||null;nm.reqSel=r;if(!r){nm.upd();return;}
+  if(r.date)nm.date.value=r.date;
+  var tmap={'Validation':'Validation','Development (DEV)':'DEV','Demo':'Demo'};
+  if(tmap[r.type]){nm.type.value=tmap[r.type];nm.kind.value='';}else{nm.type.value='Other';nm.kind.value=String(r.type||'').replace(/[()]/g,' ').trim().slice(0,40);}
+  if(r.site&&!/^other or not sure$/i.test(r.site))nm.site.value=r.site;
+  if(!nm.notes.value.trim())nm.notes.value='Requested by '+r.name+(r.aircraft?' · '+plural(r.aircraft,'aircraft').replace('aircrafts','aircraft'):'')+(r.notes?'\n'+r.notes:'');
+  nm.upd();
+}
+
+/* open the Weather & Airspace page at a mission's place and day */
+function openWeatherFor(loc,dateKey){
+  if(sheet.open)closeSheet();
+  var same=tcSameLoc(wx.loc,loc);
+  wx.loc={name:loc.name,detail:loc.detail||'',lat:+loc.lat,lon:+loc.lon};wx.cands=null;wx.msg='';wx.sel=0;
+  wx.when=dateKey&&dateKey!==wkey(new Date())?dateKey:'now';
+  if(!same){wx.conds=null;wx.air=null;wx.cErr='';wx.aErr='';wx.stamp=0;}
+  wxRemember(wx.loc);showPage('weather');window.scrollTo(0,0);
+}
+/* the up-to-date outlook shown on a mission page that has a test card */
+var mwx={};
+function missionWx(force){
+  if(!md2||!md2.wx)return;
+  var box=md2.wx,m=mdoc.m,pz=mdoc.state==='ready'?tcParse(mdoc.content):null;
+  box.textContent='';
+  if(!m||!pz||!WXN){box.hidden=true;return;}
+  var dk=wkey(m.date);box.hidden=false;
+  var key=pz.loc.lat+','+pz.loc.lon,c=mwx[key];
+  var jump=h('button',{type:'button',class:'primary',style:'background:var(--card2);color:var(--ink)',text:'View weather for the day'});
+  jump.addEventListener('click',function(){openWeatherFor(pz.loc,dk);});
+  if(force||!c||(!c.busy&&Date.now()-c.at>600000)){
+    c=mwx[key]={busy:true,at:0,X:{conds:null,air:null,cErr:'',aErr:'',sel:0}};
+    var X=c.X,done=function(){if(--c.wait===0){c.busy=false;c.at=Date.now();if(mdoc.m===m)missionWx();}};c.wait=2;
+    WXN.wxConditions(pz.loc.lat,pz.loc.lon).then(function(r){X.conds=r;done();},function(e){X.cErr=wxErrText(e);done();});
+    WXN.wxAirspace(pz.loc.lat,pz.loc.lon,'').then(function(r){X.air=r;done();},function(e){X.aErr=wxErrText(e);done();});
+  }
+  var w=tcWindowFor(dk,pz.t0,pz.t1,c.X.conds);
+  box.appendChild(h('h2',{text:'Weather outlook · '+pz.loc.name}));
+  if(w.err||w.past||w.over)box.appendChild(wxNote(w.err||(w.past?'This mission day has passed. The Weather page shows conditions now.':'The flight window has ended for today. The Weather page shows conditions now.')));
+  else{
+    box.appendChild(wxBanner(w,wxVerdict(w,c.X)));
+    if(w.beyond)box.appendChild(wxNote('The forecast reaches about 7 days ahead, so wind and rain for this day are not in yet. It fills in here on its own as the day gets closer.'));
+    var again=h('button',{type:'button',class:'linkbtn',text:'Refresh'});again.addEventListener('click',function(){missionWx(true);});
+    box.appendChild(h('div',{class:'row'},h('div',{class:'grow s mut',text:c.busy?'Reading the latest forecast, airport reports and TFRs…':'Live, updated '+new Date(c.at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'. Not saved to Linear until you record a briefing.'}),again));
+  }
+  box.appendChild(h('div',{style:'height:10px'}));box.appendChild(jump);
+}
+
+/* on the mission page: read the place and window back and record a fresh go/no-go */
+function tcParse(text){
+  var t=String(text||''),w=/\*\*Flight window:\*\*\s*(\d{2}:\d{2}) to (\d{2}:\d{2})/.exec(t),l=/\*\*Weather location:\*\*\s*(.+?) · (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)/.exec(t);
+  if(!w||!l)return null;
+  return {t0:w[1],t1:w[2],loc:{name:l[1].trim(),lat:+l[2],lon:+l[3]}};
+}
+async function recordBriefing(){
+  var m=mdoc.m,pz=tcParse(mdoc.content);
+  if(!m||!pz||!WXN||!canWrite||!mcpNs||md2.busy)return;
+  md2.busy=true;renderMdoc();md2.st.textContent='Checking conditions…';md2.st.className='s mut';
+  var X={conds:null,air:null,cErr:'',aErr:'',sel:0};
+  await Promise.all([
+    WXN.wxConditions(pz.loc.lat,pz.loc.lon).then(function(r){X.conds=r;},function(e){X.cErr=wxErrText(e);}),
+    WXN.wxAirspace(pz.loc.lat,pz.loc.lon,'').then(function(r){X.air=r;},function(e){X.aErr=wxErrText(e);})
+  ]);
+  var w=tcWindowFor(wkey(m.date),pz.t0,pz.t1,X.conds);
+  if(w.err||w.past||w.over){md2.busy=false;md2.st.textContent=w.err||(w.past?'This mission date has passed.':'The flight window has ended for today.');md2.st.className='s bad';renderMdoc();return;}
+  var v=wxVerdict(w,X);
+  var stamp=new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  try{
+    md2.st.textContent='Saving to Linear…';
+    await mcpNs.callTool(SERVER,'save_document',{id:mdoc.id,patch:[{op:'append',text:'\n\n### Go/no-go briefing · '+stamp+'\n'+tcSnapshot(w,v,X,pz.loc)+(w.beyond?'\n\n_The forecast does not reach this date yet.*':'')}]});
+    mwx[pz.loc.lat+','+pz.loc.lon]={busy:false,at:Date.now(),X:X};
+    md2.busy=false;md2.st.textContent='Recorded: '+(TC_LVL[v.lvl]||'checked')+'. Saved to the mission page in Linear.';md2.st.className='s '+(v.lvl==='go'?'ok':v.lvl==='stop'?'bad':'mut');
+    await loadMdoc();
+  }catch(e){md2.busy=false;md2.st.textContent='Could not save the briefing. Nothing was changed.';md2.st.className='s bad';renderMdoc();}
+}
+
+/* new mission form, which is the test card */
 var newMEl=null,nm={};
 function frow(label,ctrl,id){return h('div',{class:'frow'},id?h('label',{for:id,text:label}):h('div',{class:'fl',text:label}),ctrl)}
 /* the standard packout, as West listed it: no drone types and no quantities, so every mission starts from the same short list */
 var STD_PACK=['TX (Bravo + Alpha + Borris)','Batteries','Mavic equipment','Balloon equipment','Spare props','Toolkit','Spare hardware'];
 var PACK_EXTRAS=[['Enemy drone','Enemy drone'],['Enemy Pocket TX','Enemy Pocket TX'],['2200mAh (red air) batteries','2200mAh (red air) batteries'],['1700mAh 6S batteries','1700mAh 6S batteries']];
 var FILE_OPTS=[{label:'Pre-flight SOP',name:'Askari_PreFlight_SOP.pdf',url:'https://uploads.linear.app/75fa4163-9e8b-4c9d-bba9-bc60e6e6f790/8a63dc0d-7450-4580-aba8-f9324c28f02b/f71ac4aa-7288-4d76-ab79-76e3c456d3e0'}];
-var OBJ_OPTS=['Balloon validations','Virtual targets','Red air shootdown','Controls validation','Software load / re-load','Prop regression test','Radio / mag calibration','Real target test'];
+var OBJ_OPTS=['Balloon validations','Virtual targets','Red air shootdown','Controls validation','Radio / mag calibration'];
 function packKey(x){return String(x||'').toLowerCase().replace(/^\s*\(\d+\)\s*[-\u2013]?\s*/,'').replace(/[^a-z0-9]+/g,' ').trim()}
 function addPackLines(items){
   var have={};nm.pack.value.split('\n').forEach(function(l){var k=packKey(l);if(k)have[k]=1});
@@ -970,21 +1617,43 @@ function buildNewMission(){
   PACK_EXTRAS.forEach(function(x){var b=h('button',{type:'button',class:'pchip',text:'+ '+x[0]});b.addEventListener('click',function(){var n=addPackLines([x[1]]);nm.packMsg.textContent=n?'Added '+x[0]+'.':x[0]+' is already on the list.'});nm.chips.appendChild(b)});
   nm.notes=h('textarea',{class:'fta',id:'nm-notes',maxlength:'3000',placeholder:'Anything to remember'});
   nm.prev=h('div',{class:'s mut',style:'padding:0 16px'});
-  nm.btn=h('button',{type:'button',class:'primary',text:'Create mission plan'});
+  nm.btn=h('button',{type:'button',class:'primary',text:'Create test card'});
+  nm.req=h('select',{class:'fin',id:'nm-req'});nm.req.addEventListener('change',tcUseReq);
+  nm.reqRow=h('div',null,h('div',{class:'group'},frow('Start from a flight request (optional)',nm.req,'nm-req')),h('div',{style:'height:14px'}));
+  nm.t0=h('input',{type:'time',class:'fin',id:'nm-t0',step:'900'});nm.t1=h('input',{type:'time',class:'fin',id:'nm-t1',step:'900'});
+  nm.air=h('input',{type:'text',class:'fin',id:'nm-air',maxlength:'120',placeholder:'Which aircraft, for example 2x interceptor'});
+  nm.att=h('input',{type:'text',class:'fin',id:'nm-att',maxlength:'300',placeholder:'Everyone attending, separated by commas'});
+  nm.locBox=h('div',{class:'group'});nm.vbox=h('div',{class:'stack tcv',style:'gap:10px'});
+  nm.ckBox=h('div',{class:'opts tcopts',role:'group','aria-label':'Preflight checklist'});nm.ckEls=[];
+  nm.ckNew=h('input',{type:'text',class:'fin',id:'nm-cknew',maxlength:'140',placeholder:'Add an item for this card'});
+  var ckAdd=h('button',{type:'button',class:'sbtn',text:'Add'});ckAdd.addEventListener('click',tcAddItem);
+  nm.ckNew.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();tcAddItem();}});
+  [nm.t0,nm.t1].forEach(function(e){e.addEventListener('input',function(){nm.upd();});e.addEventListener('change',function(){nm.upd();});});
   function kindVal(){return nm.type.value==='Other'?nm.kind.value.replace(/[()\r\n]/g,' ').replace(/\s+/g,' ').trim():nm.type.value}
   nm.kindVal=kindVal;
   function upd(){
     nm.kind.hidden=nm.type.value!=='Other';
-    var ok=nm.date.value&&kindVal();
-    nm.prev.textContent=ok?'Creates "'+missionTitle(nm.date.value,kindVal(),nm.name.value.replace(/\s+/g,' ').trim())+'" in Validation/Mission Notes in Linear.':'Pick a date and a type.';
+    var winOk=nm.t0.value&&nm.t1.value&&tcMin(nm.t1.value)>tcMin(nm.t0.value);
+    var ok=nm.date.value&&kindVal()&&winOk;
+    nm.prev.textContent=ok?'Creates the test card and its Mission Notes page "'+missionTitle(nm.date.value,kindVal(),nm.name.value.replace(/\s+/g,' ').trim())+'" in Linear.':!winOk&&nm.date.value&&kindVal()?'The flight window has to end after it starts.':'Pick a date and a type.';
     nm.btn.disabled=!canWrite||!ok||nm.busy;
+    tcVerdict();
   }
   [nm.date,nm.type,nm.kind,nm.name].forEach(function(e){e.addEventListener('input',upd);e.addEventListener('change',upd)});
   nm.btn.addEventListener('click',submitNewMission);
   nm.upd=upd;
   newMEl=h('div',{class:'set'},
+    nm.reqRow,
     h('div',{class:'group'},frow('Date',nm.date,'nm-date'),h('div',{class:'frow'},h('label',{for:'nm-type',text:'Type'}),nm.type,nm.kind),frow('Name',nm.name,'nm-name'),frow('Site',nm.site,'nm-site')),
     h('div',{style:'height:14px'}),
+    h('div',{class:'group'},
+      h('div',{class:'frow frow2'},h('div',null,h('label',{for:'nm-t0',text:'Flight window starts'}),nm.t0),h('div',null,h('label',{for:'nm-t1',text:'Ends'}),nm.t1)),
+      frow('Aircraft',nm.air,'nm-air'),
+      frow('Attendees',nm.att,'nm-att')),
+    h('div',{style:'height:18px'}),h('h2',{text:'Go/no-go'}),nm.locBox,h('div',{style:'height:10px'}),nm.vbox,
+    h('div',{style:'height:18px'}),h('h2',{text:'Preflight checklist'}),
+    h('div',{class:'group'},h('div',{class:'frow'},h('div',{class:'fl',text:'Tick what is done. The ticks are saved on the mission page.'}),nm.ckBox,h('div',{class:'prow',style:'display:flex;gap:8px'},nm.ckNew,ckAdd))),
+    h('div',{style:'height:18px'}),h('h2',{text:'Mission'}),
     h('div',{class:'group'},
       h('div',{class:'frow'},h('div',{class:'fl',text:'Objectives \u00b7 tick what applies'}),nm.opts),
       frow('Extra objective notes (optional)',nm.obj,'nm-obj')),
@@ -997,8 +1666,14 @@ function buildNewMission(){
 }
 function openNewMission(opener){
   if(!newMEl)buildNewMission();
-  nm.date.value=wkey(new Date());nm.type.value='Validation';nm.kind.value='';nm.name.value='';nm.site.value='';nm.obj.value='';nm.optEls.forEach(function(c){c.checked=false});nm.pack.value='';nm.packMsg.textContent='';nm.fileEls.forEach(function(c){c.checked=false});fitPack();nm.notes.value='';nm.busy=false;nm.btn.textContent='Create mission plan';
-  sheet.mode='newmission';$('sheet-title').textContent='Plan a mission';$('sh-nav').style.visibility='hidden';
+  nm.date.value=wkey(new Date());nm.type.value='Validation';nm.kind.value='';nm.name.value='';nm.site.value='';nm.obj.value='';nm.optEls.forEach(function(c){c.checked=false});nm.pack.value='';nm.packMsg.textContent='';nm.fileEls.forEach(function(c){c.checked=false});fitPack();nm.notes.value='';nm.busy=false;nm.btn.textContent='Create test card';
+  nm.t0.value='07:00';nm.t1.value='19:00';nm.air.value='';nm.att.value='';nm.ckNew.value='';nm.reqSel=null;nm.req.value='';
+  tcChecklist((cfg.checklist&&cfg.checklist.length?cfg.checklist:DEF.checklist).slice());
+  if(!wx.loc)wxLoadSaved();
+  tc={loc:wx.loc?{name:wx.loc.name,detail:wx.loc.detail||'',lat:wx.loc.lat,lon:wx.loc.lon}:null,conds:null,air:null,cErr:'',aErr:'',tok:tc.tok+1,sTok:tc.sTok+1,cands:null,searching:false,picking:false,msg:'',at:0};
+  tcReqs();if(opsIn&&!rqLoaded)loadRequests().then(tcReqs);
+  tcRender();if(tc.loc)tcFetch();
+  sheet.mode='newmission';$('sheet-title').textContent='Create test card';$('sh-nav').style.visibility='hidden';
   mount(newMEl);nm.upd();show(opener);
 }
 async function submitNewMission(){
@@ -1011,14 +1686,15 @@ async function submitNewMission(){
   nm.busy=true;nm.btn.disabled=true;nm.btn.textContent='Creating in Linear…';
   try{
     var res=await mcpNs.callTool(SERVER,'save_document',{title:title,parentDocument:data.missionParentId||MP_PARENT_ID,
-      content:buildPlan({date:nm.date.value,site:nm.site.value,objectives:nm.objText(),packing:nm.pack.value,files:nm.fileList(),notes:nm.notes.value})});
+      content:buildPlan({date:nm.date.value,site:nm.site.value,card:tcCard(),objectives:nm.objText(),packing:nm.pack.value,files:nm.fileList(),notes:nm.notes.value})});
     var p=parsePayload(res);
     if(!p.id)throw new Error('unexpected_response');
     var m=parseMission({id:p.id,title:title,url:p.url,parentDocument:{title:MISSION_PARENT}});
     if(m){data.missions.push(m);}
-    closeSheet();toast('Added to Validation/Mission Notes');renderAll();load();
+    closeSheet();toast('Test card created. Its Mission Notes page is in Linear.');renderAll();
+    load().then(function(){if(m&&page==='missions'&&!sheet.open)openMission(m.id,$('mp-new'));});
   }catch(e){
-    nm.busy=false;nm.btn.textContent='Create mission plan';nm.upd();
+    nm.busy=false;nm.btn.textContent='Create test card';nm.upd();
     showMsg('Could not create the mission in Linear. Nothing was saved. Try again.',true);
   }
 }
@@ -1035,7 +1711,10 @@ function buildMissionView(){
   md2.btn.addEventListener('click',addMissionNote);
   md2.deb=h('button',{type:'button',class:'primary',style:'background:var(--card2);color:var(--blue)',text:'Debrief this mission'});
   md2.deb.addEventListener('click',function(e){if(mdoc.m)openDebrief(mdoc.m,e.currentTarget);});
-  md2.el=h('div',{class:'set'},md2.head,h('div',{style:'height:14px'}),h('h2',{text:'Mission page'}),md2.body,h('div',{'data-opsin':''},h('div',{style:'height:14px'}),h('h2',{text:'Add a note'}),h('div',{class:'group'},h('div',{class:'frow'},md2.note)),h('div',{style:'height:10px'}),md2.st,h('div',{style:'height:10px'}),md2.btn,h('div',{style:'height:10px'}),md2.deb));
+  md2.brief=h('button',{type:'button',class:'primary',style:'background:var(--card2);color:var(--ink)',text:'Record go/no-go briefing'});
+  md2.brief.addEventListener('click',recordBriefing);
+  md2.wx=h('div',{class:'stack tcv',style:'gap:10px'});md2.wx.hidden=true;
+  md2.el=h('div',{class:'set'},md2.head,h('div',{style:'height:14px'}),md2.wx,h('div',{style:'height:14px'}),h('h2',{text:'Mission page'}),md2.body,h('div',{'data-opsin':''},h('div',{style:'height:14px'}),h('h2',{text:'Add a note'}),h('div',{class:'group'},h('div',{class:'frow'},md2.note)),h('div',{style:'height:10px'}),md2.st,h('div',{style:'height:10px'}),md2.btn,h('div',{style:'height:10px'}),md2.brief,h('div',{style:'height:10px'}),md2.deb));
 }
 function appendLinked(el,t){
   var re=/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g,i=0,m;
@@ -1060,6 +1739,8 @@ function renderMdoc(){
     var xb=h('div',{class:'x-md',style:'padding:0'});mdView(xb,mdoc.content,mdoc.id);box.appendChild(xb);
   }
   md2.body.appendChild(box);
+  md2.brief.hidden=!(WXN&&mdoc.state==='ready'&&tcParse(mdoc.content));
+  missionWx();md2.brief.disabled=!canWrite||!mcpNs||md2.busy;
   md2.deb.hidden=isPlanned(m);md2.note.disabled=!canWrite||!mcpNs;md2.btn.disabled=!canWrite||!mcpNs||mdoc.state!=='ready'||md2.busy;
 }
 async function loadMdoc(){
@@ -1163,8 +1844,8 @@ function mdView(root,text,key){
     if((m=/^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(line))){
       var lvl=Math.min(3,Math.floor(m[1].length/3)),rest=m[3],cb=/^\\?\[( |x|X)\\?\]\s*(.*)$/.exec(rest),li=h('div',{class:'x-li',style:'margin-left:'+(lvl*18)+'px'}),cont=h('div');
       if(cb){
-        var k=mdKey(key,i),on=lsGet(k)==='1',bx=h('button',{type:'button',class:'x-box',role:'checkbox','aria-checked':on?'true':'false','aria-label':'Tick'});
-        (function(bx,k){bx.addEventListener('click',function(){var v=bx.getAttribute('aria-checked')!=='true';bx.setAttribute('aria-checked',v?'true':'false');if(v)lsSet(k,'1');else lsDel(k);});})(bx,k);
+        var k=mdKey(key,i),st0=lsGet(k),on=st0==null?/x/i.test(cb[1]):st0==='1',bx=h('button',{type:'button',class:'x-box',role:'checkbox','aria-checked':on?'true':'false','aria-label':'Tick'});
+        (function(bx,k){bx.addEventListener('click',function(){var v=bx.getAttribute('aria-checked')!=='true';bx.setAttribute('aria-checked',v?'true':'false');lsSet(k,v?'1':'0');});})(bx,k);
         mdInline(cont,cb[2]);li.appendChild(bx);li.appendChild(cont);
       }else{li.appendChild(h('span',{class:'m',text:/\d/.test(m[2])?m[2]:'•'}));mdInline(cont,rest);li.appendChild(cont);}
       cur().appendChild(li);i++;continue;
@@ -1177,7 +1858,7 @@ function mdView(root,text,key){
 function mdReset(key,text){String(text||'').split('\n').forEach(function(_,i){lsDel(mdKey(key,i));});}
 
 /* ---- documents library ---- */
-var SYS_DENY=/^(Validation\/Mission Notes|Completed Objectives To-Date|Wargaming Log Data|Flight Ops Progress Tracker|Lithium Battery Tracker|Flight Test Van|Software Push|Slack )/i;
+var SYS_DENY=/^(Weekly Report|Validation\/Mission Notes|Completed Objectives To-Date|Wargaming Log Data|Flight Ops Progress Tracker|Lithium Battery Tracker|Flight Test Van|Software Push|Slack )/i;
 var LIB_CATS=[['policy','Policies','Standing rules for flight operations'],['manual','Manuals & files','Manuals, FAA and compliance documents'],['site','Test sites','Where we can fly'],['pack','Packouts & checklists','What to bring and when']];
 var libView='all',docCache={};
 function libCat(d){
@@ -1612,7 +2293,7 @@ function syncNav(){
   var lbl=document.getElementById('nav-label');if(lbl)lbl.textContent=NAV_NAMES[page]||'Menu';
 }
 /* the menu: a standard dropdown. The button names the page you are on; the panel lists every page. */
-var NAV_NAMES={main:'Weekly log',missions:'Mission planning',weather:'Weather & Airspace',equipment:'Equipment',library:'Library',done:'Completed objectives',requests:'Flight requests',feedback:'Feedback board'};
+var NAV_NAMES={main:'Weekly log',missions:'Mission Notes',weather:'Weather & Airspace',equipment:'Equipment',library:'Library',done:'Completed objectives',requests:'Flight requests',feedback:'Feedback board'};
 try{var logoVar=getComputedStyle($('splash')).getPropertyValue('--logo');if(logoVar)document.documentElement.style.setProperty('--logo',logoVar.trim());}catch(e){}
 function navItems(){return [].slice.call($('navmenu').querySelectorAll('.logrow')).filter(function(r){return r.offsetParent!==null;});}
 function openNavMenu(focusFirst){
@@ -2141,7 +2822,7 @@ async function setFeedbackRead(id,read,btn){
 function lockLeft(){var o=null;try{o=JSON.parse(lsGet(LOCK_KEY)||'null')}catch(e){}return o&&o.until>Date.now()?o.until-Date.now():0}
 function setOps(v){
   opsIn=!!v;syncCanWrite();document.documentElement.classList.toggle('opsin',opsIn);
-  if(opsIn){lsSet(OPS_KEY,'1');loadRequests();loadFeedback();}else{lsDel(OPS_KEY);fbPriv=null;fbKeyP=null;lsDel(FB_KEYLS);reqAll=[];rqLoaded=false;fbAll=[];fbLoaded=false;if(page==='requests'||page==='feedback')showPage('main');}
+  if(opsIn){lsSet(OPS_KEY,'1');loadRequests();loadFeedback();homeSync();}else{lsDel(OPS_KEY);fbPriv=null;fbKeyP=null;lsDel(FB_KEYLS);reqAll=[];rqLoaded=false;fbAll=[];fbLoaded=false;if(page==='requests'||page==='feedback')showPage('main');}
   renderAll();
 }
 function openSignIn(opener){
@@ -2316,7 +2997,8 @@ async function decide(r,status,text){
 }
 function doAct(a,b){
   var ic=b.querySelector('.chk')||b,rect=ic.getBoundingClientRect();closeNavMenu();
-  if(a==='request')flyToForm(b,rect);else if(a==='signin')openSignIn(b);else if(a==='feedback')openFeedbackForm(b);
+  if(a==='report')openReport(wkey(weekStart(new Date())),b);
+  else if(a==='request')flyToForm(b,rect);else if(a==='signin')openSignIn(b);else if(a==='feedback')openFeedbackForm(b);
   else if(a==='signout'){setOps(false);toast('Signed out of flight ops');}
 }
 function initFlights(){
@@ -2485,7 +3167,7 @@ function searchItems(qraw){
   var direct=[],rel=[];
   var cat=[
     ['Weekly log','Back to the weekly view','page',function(){showPage('main');},'home weekly log week score rings progress efficiency target goal percent dashboard overview'],
-    ['Mission planning','Planned and past missions','mission',function(){showPage('missions');},'mission missions plan planning planner validation development dev upcoming past schedule packout notes debrief checklist'],
+        ['Mission Notes','Test cards and mission pages','mission',function(){showPage('missions');},'test card testcard go no-go nogo briefing checklist preflight mission missions notes plan planning planner validation development dev upcoming past schedule packout notes debrief checklist'],
     ['Weather & Airspace','Check before you fly: weather, METARs and TFRs','page',function(){showPage('weather');},'weather wx metar taf tfr notam airspace wind gust gusts forecast rain thunderstorm visibility ceiling temperature fly clear go restriction restrictions flight faa nws alerts'],
     ['Equipment','Batteries and the flight test van','page',function(){showPage('equipment');},'equipment battery batteries lipo charge cycles cell mah van inventory gear outfitting'],
     ['Library','Policies, manuals, test sites and checklists','page',function(){showPage('library');},'library documents docs policy policies manual manuals test site sites checklist checklists sop procedure procedures reference regulation'],
@@ -2752,13 +3434,13 @@ function wxWindow(){
       var f=day.hours[0],l=day.hours[day.hours.length-1],a=Date.parse(f.start),b=Date.parse(l.start)+3600e3;
       return {future:true,a:a,b:b,tA:a,tB:b,hours:day.hours,day:day,label:day.long+', 7 AM to 7 PM at the location'};
     }
-    wx.when='now';
+    if(wxHourly().length)wx.when='now';
   }
   var hrs=wxHourly().filter(function(p){var s=Date.parse(p.start);return s+3600e3>now&&s<now+3*3600e3;});
   return {future:false,a:now,b:now+3*3600e3,tA:now,tB:now+12*3600e3,hours:hrs,label:'Right now and the next 3 hours'};
 }
-function wxAlertsFor(w){
-  var c=wx.conds;if(!c||!c.alerts.ok)return [];
+function wxAlertsFor(w,cc){
+  var c=cc||wx.conds;if(!c||!c.alerts.ok)return [];
   return c.alerts.data.filter(function(x){var s=x.effective?Date.parse(x.effective):0,e=x.ends?Date.parse(x.ends):Infinity;return s<=w.b&&e>=w.a;});
 }
 
@@ -2769,9 +3451,10 @@ function wxWindText(sust,gust){
   if(sust===0&&!gust)return 'calm';
   return sust+' mph';
 }
-function wxVerdict(w){
-  var L={caution:cfg.wxWind,stop:cfg.wxStop,vis:cfg.wxVis,ceil:cfg.wxCeil},R=[],c=wx.conds,a=wx.air;
-  if((!c&&!wx.cErr)||(!a&&!wx.aErr))return {lvl:'wait',R:R,L:L};
+function wxVerdict(w,X){
+  X=X||wx;
+  var L={caution:cfg.wxWind,stop:cfg.wxStop,vis:cfg.wxVis,ceil:cfg.wxCeil},R=[],c=X.conds,a=X.air;
+  if((!c&&!X.cErr)||(!a&&!X.aErr))return {lvl:'wait',R:R,L:L};
   function add(l,t){R.push({l:l,t:t});}
   function wind(sust,gust,what){
     if(sust==null&&gust==null){add('caution',what+': wind not reported');return;}
@@ -2780,12 +3463,12 @@ function wxVerdict(w){
     else if(top>L.caution)add('caution',txt+'. Over '+L.caution+' mph');
     else add('ok',txt);
   }
-  if(!c){add('caution','Weather could not be loaded'+(wx.cErr?': '+wx.cErr:''));}
+  if(!c){add('caution','Weather could not be loaded'+(X.cErr?': '+X.cErr:''));}
   else{
     if(!w.future){
       if(!c.metar.ok)add('caution','Airport weather (METAR) is unavailable: '+c.metar.error);
       else{
-        var m=c.metar.data[Math.min(wx.sel,c.metar.data.length-1)],who=m.id+' ('+m.distNm+' nm '+m.dir+')';
+        var m=c.metar.data[Math.min(X.sel||0,c.metar.data.length-1)],who=m.id+' ('+m.distNm+' nm '+m.dir+')';
         if(m.ageMin==null||m.ageMin>90)add('caution',who+' report is '+(m.ageMin==null?'undated':m.ageMin+' minutes old'));
         if(m.wspd==null&&m.vis==null&&!m.cat)add('caution',who+' has no decoded weather. Try another station.');
         else{
@@ -2817,7 +3500,7 @@ function wxVerdict(w){
         if(/thunder/i.test(p.short||''))ts=true;
         var t=p.unit==='C'?p.temp*9/5+32:p.temp;if(t<tmin)tmin=t;if(t>tmax)tmax=t;
       });
-      wind(ms,gk?mg:null,w.future?'Forecast wind':'Forecast wind, next 3 hours');
+      wind(ms,gk?mg:null,w.windLbl||(w.future?'Forecast wind':'Forecast wind, next 3 hours'));
       if(!gk)add('note','A gust forecast was not available.');
       if(ts)add('caution','Thunderstorms in the forecast');
       if(pop>=50)add('caution','Precipitation likely ('+pop+'%)');
@@ -2826,7 +3509,7 @@ function wxVerdict(w){
     }
     if(!c.alerts.ok)add('caution','Weather alerts could not be read');
     else{
-      var rel=wxAlertsFor(w),GROUND=/flood|hydrolog|rip current|beach|surf|air quality|heat|dense smoke/i;
+      var rel=wxAlertsFor(w,c),GROUND=/flood|hydrolog|rip current|beach|surf|air quality|heat|dense smoke/i;
       var sev=rel.filter(function(x){return (x.severity==='Extreme'||x.severity==='Severe')&&!GROUND.test(x.event);});
       var mod=rel.filter(function(x){return x.severity==='Moderate'||((x.severity==='Extreme'||x.severity==='Severe')&&GROUND.test(x.event));});
       sev.slice(0,4).forEach(function(x){add('stop',x.event+' ('+x.severity.toLowerCase()+')');});
@@ -2836,7 +3519,7 @@ function wxVerdict(w){
       if(!sev.length&&!mod.length)add('ok','No significant weather alerts'+(w.future?' yet':''));
     }
   }
-  if(!a)add('caution','Temporary flight restrictions could not be read'+(wx.aErr?': '+wx.aErr:''));
+  if(!a)add('caution','Temporary flight restrictions could not be read'+(X.aErr?': '+X.aErr:''));
   else{
     var hit=false;
     a.items.forEach(function(t){

@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://mcp.linear.app https://api.weather.gov https://tigerweb.geo.census.gov; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Flight Operations Home</title>
-<meta name="claude:search" content="Flight Operations Home: the flight test team hub for the weekly log, mission planning, equipment, library and requests. Concentric activity rings show validation missions, development missions and one major project, with one efficiency percentage in the center. Every number is editable, every completed objective is worth 3 points with no cap and is added to the Completed Objectives page in Linear automatically, a Completed Objectives page lists them all, a weekly view lists every Monday with its saved progress, and View more opens what was done that week with notes. Reads mission notes from Linear. Also called a wargaming log, weekly scorecard or progress rings tracker.">
+<meta name="claude:search" content="Flight Operations Home: the flight test team hub for the weekly log, mission notes and test cards, equipment, library and requests. Concentric activity rings show validation missions, development missions and one major project, with one efficiency percentage in the center. Every number is editable, every completed objective is worth 3 points with no cap and is added to the Completed Objectives page in Linear automatically, a Completed Objectives page lists them all, a weekly view lists every Monday with its saved progress, and View more opens what was done that week with notes. Reads mission notes from Linear. Also called a wargaming log, weekly scorecard or progress rings tracker.">
 <style>
 /* Layout idea: iOS-style grouped screen. Large title, one rings card for this week, grouped lists for objectives and the log, bottom sheets for week detail and settings. */
 :root{
@@ -1040,6 +1040,18 @@ html.standalone[data-theme="light"] .topbar{border-top:0;box-shadow:inset 0 env(
 .installhint span{color:var(--muted)}
 .installhint button{width:28px;height:28px;border-radius:8px;color:var(--muted);font-size:20px;line-height:1;flex:none}
 .rings .finish,svg .finish{display:none}
+.tcbtn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 13px 0 10px;border-radius:8px;border:0;background:var(--ink);color:var(--bg);font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:opacity .15s var(--ease),transform .15s var(--ease)}
+.tcbtn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.tcbtn:hover{opacity:.88}.tcbtn:active{transform:scale(.97)}
+.tcbtn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.tcopts{grid-template-columns:1fr}
+.tcv .wxban{margin:0}
+.rpta{min-height:60vh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.5}
+.rpview{padding:14px 16px}
+.rpbtn{background:var(--card2);color:var(--ink)}
+.rplink{grid-column:2;justify-self:start;margin-top:8px;background:transparent;border:1px solid var(--line);color:var(--ink);border-radius:8px;font:inherit;font-size:13px;font-weight:600;padding:6px 12px;cursor:pointer;white-space:nowrap;transition:background .15s var(--ease)}
+.rplink:hover{background:var(--card2)}.rplink:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media (min-width:760px){.metric.hasrp>.dot{grid-column:1;grid-row:1}.metric.hasrp>.mlabel{grid-column:2;grid-row:1}.metric.hasrp>.msub{grid-column:2;grid-row:2}.rplink{grid-row:1 / span 2;justify-self:end;align-self:center;margin:0 4px 0 0;position:relative}}
 </style>
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1063,11 +1075,12 @@ html.standalone[data-theme="light"] .topbar{border-top:0;box-shadow:inset 0 env(
       <div class="nmgrid">
         <div class="nmsec"><div class="nmh">Workspace</div><div class="group">
           <button type="button" role="menuitem" class="logrow" data-nav="main"><div class="chk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"></rect><path d="M8 3v4M16 3v4M4 10h16"></path></svg></div><div class="logmain"><div class="t">Weekly log</div><div class="s">Your weeks, rings and notes</div></div><div class="chev" aria-hidden="true">›</div></button>
-          <button type="button" role="menuitem" class="logrow" data-nav="missions"><div class="chk mp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1zM8 6H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2M8.5 12h7M8.5 16h4"></path></svg></div><div class="logmain"><div class="t">Mission planning</div><div class="s" id="mp-sub">Plan missions and keep notes</div></div><div class="logpct" id="mp-count"></div><div class="chev" aria-hidden="true">›</div></button>
+          <button type="button" role="menuitem" class="logrow" data-nav="missions"><div class="chk mp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1zM8 6H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2M8.5 12h7M8.5 16h4"></path></svg></div><div class="logmain"><div class="t">Mission Notes</div><div class="s" id="mp-sub">Plan missions and keep notes</div></div><div class="logpct" id="mp-count"></div><div class="chev" aria-hidden="true">›</div></button>
           <button type="button" role="menuitem" class="logrow" data-nav="weather"><div class="chk mp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 17 9.5a3.75 3.75 0 0 1 .5 7.5H7z"></path></svg></div><div class="logmain"><div class="t">Weather &amp; Airspace</div><div class="s">Check before you fly: weather, METARs and TFRs</div></div><div class="chev" aria-hidden="true">›</div></button>
           <button type="button" role="menuitem" class="logrow" data-nav="equipment"><div class="chk mp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h12a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM20 11v2"></path></svg></div><div class="logmain"><div class="t">Equipment</div><div class="s" id="eq-sub-m">Batteries and the flight test van</div></div><div class="logpct" id="eq-count"></div><div class="chev" aria-hidden="true">›</div></button>
           <button type="button" role="menuitem" class="logrow" data-nav="library"><div class="chk mp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h10a2 2 0 0 1 2 2v14H8a2 2 0 0 1-2-2zM6 18a2 2 0 0 1 2-2h10"></path></svg></div><div class="logmain"><div class="t">Library</div><div class="s">Policies, manuals, test sites and checklists</div></div><div class="logpct" id="lib-count"></div><div class="chev" aria-hidden="true">›</div></button>
           <button type="button" role="menuitem" class="logrow" data-nav="done"><div class="chk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"></path></svg></div><div class="logmain"><div class="t">Completed objectives</div><div class="s" id="done-sub">Everything completed, by week</div></div><div class="logpct" id="done-count"></div><div class="chev" aria-hidden="true">›</div></button>
+          <button type="button" role="menuitem" class="logrow" data-act="report"><div class="chk mp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4"></path><path d="M9.5 17v-3M12.5 17v-5M15.5 17v-2"></path></svg></div><div class="logmain"><div class="t">Weekly report</div><div class="s">What we flew, outcomes and a rating, as a PDF</div></div><div class="chev" aria-hidden="true">›</div></button>
         </div></div>
         <div class="nmsec"><div class="nmh">Flight Test</div><div class="group">
           <button type="button" role="menuitem" class="logrow" data-act="request"><div class="chk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4L3 11l7 3 3 7z"></path></svg></div><div class="logmain"><div class="t">Request a flight</div><div class="s">Ask Flight Test to schedule a flight</div></div><div class="chev" aria-hidden="true">›</div></button>
@@ -1126,9 +1139,9 @@ html.standalone[data-theme="light"] .topbar{border-top:0;box-shadow:inset 0 env(
     <header class="head">
       <div class="back">
         <button class="iconbtn" id="mp-back" aria-label="Back to the log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>
-        <div style="min-width:0"><h1>Mission Planning</h1><div class="sub" id="mp-sub2"></div></div>
+        <div style="min-width:0"><h1>Mission Notes</h1><div class="sub" id="mp-sub2"></div></div>
       </div>
-      <div class="hbtns"><button class="iconbtn" id="mp-new" data-opsin aria-label="Plan a mission"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button></div>
+      <div class="hbtns"><button class="tcbtn" id="mp-new" type="button" data-opsin><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg><span>Test card</span></button></div>
     </header>
     <div class="seg rqseg" id="mp-seg" role="group" aria-label="Which missions to show"></div>
     <input type="search" class="search" id="mp-q" placeholder="Search missions" aria-label="Search missions">

@@ -1,7 +1,7 @@
 'use strict';
 // Lets the installed app open without a connection and always prefers the newest version online.
 // App files: network first, saved copy when offline. Live data (Linear, weather, the TFR copy) is never cached here.
-const CACHE = 'foh-3.7.0';
+const CACHE = 'foh-3.8.0';
 const SHELL = ["./","index.html","app.js","bridge.js","air.js","native-web.js","manifest.webmanifest","icons/icon-192.png","icons/apple-touch-icon.png","fonts/fonts.css","fonts/geist-latin-ext-wght-normal.woff2","fonts/geist-latin-wght-normal.woff2"];
 
 self.addEventListener('install', (e) => {

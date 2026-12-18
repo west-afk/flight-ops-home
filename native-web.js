@@ -4,8 +4,8 @@
 // browser: Linear through its MCP server with your own key, weather straight from public US services,
 // and the FAA restriction list from a copy published next to the app.
 (function () {
-  var VERSION = "3.7.0";
-  var NOTES = "A fresh, darker look with the Geist font everywhere, flatter cards and a wider layout. The burger menu is now a normal dropdown that names the page you are on, and the playful animations are replaced by short, quiet ones.\r\n\r\nWeather & Airspace now has a forecast graph in the style of the NWS hourly ";
+  var VERSION = "3.8.0";
+  var NOTES = "Mission planning is now Mission Notes. Tap Test card to fill in the date, site, flight window, aircraft, attendees, objectives and a preflight checklist. The app checks the weather and flight restrictions for that place and time, then creates the Mission Notes page in Linear with the usual date and ";
   var MCP_URL = 'https://mcp.linear.app/mcp';
   var KEY_STORE = 'foh.lk';
 

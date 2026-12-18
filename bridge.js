@@ -5,6 +5,10 @@
   var N = window.native;
   var connected = false;
   var waiters = [];
+  // A viewer chose not to connect: they get the weather and airspace pages, and no Linear data.
+  var VIEW_KEY = 'foh-viewer';
+  var viewer = false;
+  try { viewer = localStorage.getItem(VIEW_KEY) === '1'; } catch (e) { /* storage blocked: ask every time */ }
 
   function el(tag, attrs) {
     var e = document.createElement(tag);
@@ -33,12 +37,25 @@
   }
 
   function whenConnected() {
-    return connected ? Promise.resolve() : new Promise(function (r) { waiters.push(r); });
+    return connected || viewer ? Promise.resolve() : new Promise(function (r) { waiters.push(r); });
+  }
+  function release() {
+    var w = waiters; waiters = [];
+    w.forEach(function (r) { r(); });
+  }
+  function chooseViewer() {
+    viewer = true;
+    try { localStorage.setItem(VIEW_KEY, '1'); } catch (e) { /* remembered for this visit only */ }
+    if (ov) { ov.hidden = true; keyIn.value = ''; }
+    release();
+  }
+  function connectFromViewer() {
+    try { localStorage.removeItem(VIEW_KEY); } catch (e) { /* ignore */ }
+    location.reload();
   }
   function markConnected() {
     connected = true;
-    var w = waiters; waiters = [];
-    w.forEach(function (r) { r(); });
+    release();
   }
 
   /* ---------- Linear tools ---------- */
@@ -106,6 +123,7 @@
     use: async function (name) {
       if (name !== 'mcp' && name !== 'db' && name !== 'user') return null;
       await whenConnected();
+      if (viewer && !connected) return null;
       return name === 'mcp' ? mcp : name === 'db' ? db : user;
     }
   };
@@ -117,15 +135,18 @@
     errEl = el('div', { class: 's bad', style: 'padding:0 16px;min-height:20px' });
     goBtn = el('button', { type: 'button', class: 'primary', text: 'Connect' });
     goBtn.addEventListener('click', submit);
+    var viewBtn = el('button', { type: 'button', class: 'linkbtn', style: 'display:block;margin:14px auto 0;font-size:15px;font-weight:600', text: 'I\u2019m not an editor' });
+    viewBtn.addEventListener('click', chooseViewer);
+    var viewNote = el('div', { class: 's mut', style: 'text-align:center;padding:4px 16px 0;font-size:13px', text: 'Look around without a key: Weather & Airspace works fully. The log, Mission Notes and reports live in Linear, so they stay empty. You can connect later in Settings.' });
     keyIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     document.head.appendChild(el('style', { text: '#ln-key:-webkit-autofill{-webkit-box-shadow:0 0 0 100px var(--card) inset;-webkit-text-fill-color:var(--ink)}' }));
     ov = el('div', { class: 'overlay', id: 'connect-ov', hidden: '' },
       el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'connect-title' },
         el('div', { class: 'sheet-head', style: 'grid-template-columns:1fr' }, el('h3', { id: 'connect-title', text: 'Connect to Linear' })),
         el('div', { class: 'sheet-body' },
-          el('div', { class: 's mut', style: 'padding:0 16px 16px;font-size:15px;line-height:1.45', text: 'Paste a personal API key so the log can read and update your Linear workspace. In Linear, open Settings, then Security and access, then Personal API keys, and create a new key. The key is stored encrypted on this device and is only ever sent to Linear.' }),
+          el('div', { class: 's mut', style: 'padding:0 16px 16px;font-size:15px;line-height:1.45', text: 'Editors: paste a personal API key so the log can read and update your Linear workspace. In Linear, open Settings, then Security and access, then Personal API keys, and create a new key. The key is stored encrypted on this device and is only ever sent to Linear.' }),
           el('div', { class: 'group' }, el('div', { class: 'row' }, el('label', { for: 'ln-key', class: 'grow' }, keyIn))),
-          el('div', { style: 'height:10px' }), errEl, el('div', { style: 'height:8px' }), goBtn)));
+          el('div', { style: 'height:10px' }), errEl, el('div', { style: 'height:8px' }), goBtn, viewBtn, viewNote)));
     document.body.appendChild(ov);
   }
   function showConnect(msg) {
@@ -186,12 +207,16 @@
 
   /* ---------- Settings group (used by the page) ---------- */
   window.appBridge = {
+    get viewer() { return viewer && !connected; },
+    connect: connectFromViewer,
     settingsGroup: function () {
       settingsStatus = el('div', { class: 's', text: describe(upState) });
       var chk = el('button', { type: 'button', class: 'linkbtn', text: 'Check for updates' });
       chk.addEventListener('click', function () { N.checkUpdates().catch(function () {}); });
-      var out = el('button', { type: 'button', class: 'linkbtn', text: 'Sign out' });
-      out.addEventListener('click', async function () {
+      var isViewer = viewer && !connected;
+      var out = el('button', { type: 'button', class: 'linkbtn', text: isViewer ? 'Connect to Linear' : 'Sign out' });
+      if (isViewer) out.addEventListener('click', connectFromViewer);
+      else out.addEventListener('click', async function () {
         await ipc(function () { return N.disconnect(); }).catch(function () {});
         connected = false; lastJson = '';
         showConnect('');
@@ -212,7 +237,7 @@
       var pinHost = el('div');
       var grp = el('div', { class: 'group' },
         el('div', { class: 'row' }, el('div', { class: 'grow' }, ver, wn, settingsStatus), chk),
-        el('div', { class: 'row' }, el('div', { class: 'grow' }, el('div', { class: 't', text: 'Linear account' }), el('div', { class: 's', text: 'Connected with a personal API key stored on this device.' })), out));
+        el('div', { class: 'row' }, el('div', { class: 'grow' }, el('div', { class: 't', text: 'Linear account' }), el('div', { class: 's', text: isViewer ? 'Not connected. You are viewing without Linear.' : 'Connected with a personal API key stored on this device.' })), out));
       grp.appendChild(pinHost);
       return grp;
     }
@@ -220,6 +245,8 @@
 
   /* ---------- start ---------- */
   N.authStatus().then(function (s) {
-    if (s && s.connected) markConnected(); else showConnect('');
+    if (s && s.connected) { viewer = false; try { localStorage.removeItem(VIEW_KEY); } catch (e) { /* ignore */ } markConnected(); }
+    else if (viewer) release();
+    else showConnect('');
   }, function () { showConnect('Could not start. Please restart the app.'); });
 })();
